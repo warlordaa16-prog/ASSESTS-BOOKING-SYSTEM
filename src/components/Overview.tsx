@@ -213,7 +213,7 @@ export function Overview({
                 <div className="af-cell-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                   <AlertTriangle
                     size={15}
-                    color={overdueBookings.length > 0 ? '#dc2626' : '#64748b'}
+                    color={overdueBookings.length > 0 ? '#f87171' : '#84997c'}
                   />
                   <span>
                     <span className="tabular-nums">{overdueBookings.length}</span> overdue return
@@ -238,7 +238,7 @@ export function Overview({
             <div className="af-attention-card">
               <div>
                 <div className="af-cell-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <Bell size={15} color="#0f766e" />
+                  <Bell size={15} color="#64f034" />
                   <span>
                     <span className="tabular-nums">{unreadNotifications.length}</span> unread
                     notification{unreadNotifications.length === 1 ? '' : 's'}

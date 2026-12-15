@@ -1,5 +1,6 @@
-import { BookOpen, Building2, CheckCircle2, Shield } from 'lucide-react';
+import { BookOpen, CheckCircle2, Shield } from 'lucide-react';
 import type { User } from '../types';
+import { OrgLogo } from './AssetIcons';
 
 export function SettingsPage({
   currentUser,
@@ -64,11 +65,11 @@ export function SettingsPage({
           </div>
           <div className="af-card-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div className="af-attention-card">
-              <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Building2 size={16} />
+              <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <OrgLogo size={32} />
                 <span>Operations Hub</span>
               </span>
-              <strong>Kampala HQ · East Africa</strong>
+              <strong>Lubaga Hospital · Kampala HQ</strong>
             </div>
             <div className="af-attention-card">
               <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

@@ -13,12 +13,11 @@ import {
   Menu,
   Plus,
   Settings,
-  ShieldCheck,
   Users,
   X,
 } from 'lucide-react';
 import { Assets } from './components/Assets';
-import { formatRelativeDate } from './components/AssetIcons';
+import { formatRelativeDate, OrgLogo } from './components/AssetIcons';
 import { AuthScreen } from './components/AuthScreen';
 import { BookingModal } from './components/BookingModal';
 import { Bookings } from './components/Bookings';
@@ -262,12 +261,10 @@ export default function App() {
       <aside className={`af-sidebar ${mobileNavOpen ? 'open' : ''}`} aria-label="Primary navigation">
         <div>
           <div className="af-brand">
-            <div className="af-brand-mark">
-              <ShieldCheck size={20} />
-            </div>
+            <OrgLogo size={40} />
             <div>
               <div className="af-brand-name">AssetFlow</div>
-              <div className="af-brand-sub">Operations Ledger</div>
+              <div className="af-brand-sub">Lubaga Hospital · Kampala</div>
             </div>
           </div>
 

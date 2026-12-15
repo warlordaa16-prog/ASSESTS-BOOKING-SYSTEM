@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   Camera,
   Headphones,
@@ -6,9 +7,35 @@ import {
   Package,
   Plane,
   Projector,
+  ShieldCheck,
   Tablet,
 } from 'lucide-react';
 import type { AssetIcon, AssetStatus, BookingStatus, UserStatus } from '../types';
+
+const ORG_LOGO_SRC = '/assets/aistudio/Screenshot_2026-12-15_114524_cbd2ffff.png';
+
+export function OrgLogo({ size = 38 }: { size?: number }) {
+  const [failed, setFailed] = useState(false);
+
+  return (
+    <span
+      className="af-org-logo-wrap"
+      style={{ width: size, height: size }}
+    >
+      {failed ? (
+        <ShieldCheck size={Math.round(size * 0.54)} color="#1b3c88" />
+      ) : (
+        <img
+          src={ORG_LOGO_SRC}
+          alt="Lubaga Hospital — Service With Love"
+          referrerPolicy="no-referrer"
+          className="af-org-logo-img"
+          onError={() => setFailed(true)}
+        />
+      )}
+    </span>
+  );
+}
 
 export function AssetTypeIcon({ icon, size = 20 }: { icon: AssetIcon; size?: number }) {
   switch (icon) {

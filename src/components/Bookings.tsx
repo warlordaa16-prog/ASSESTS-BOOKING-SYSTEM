@@ -242,7 +242,7 @@ export function Bookings({
                           {booking.start} to {booking.end}
                         </div>
                         {overdue && (
-                          <div className="af-cell-sub" style={{ color: '#dc2626', fontWeight: 600 }}>
+                          <div className="af-cell-sub" style={{ color: '#f87171', fontWeight: 600 }}>
                             Overdue return
                           </div>
                         )}

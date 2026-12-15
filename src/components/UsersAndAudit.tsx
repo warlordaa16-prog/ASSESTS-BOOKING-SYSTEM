@@ -361,7 +361,7 @@ export function AuditLogPage({ events }: AuditLogPageProps) {
               <div key={ev.id} className="af-list-row">
                 <div style={{ minWidth: 0 }}>
                   <div className="af-cell-title">
-                    <code style={{ fontSize: '0.82rem', color: 'var(--teal-dark)' }}>{ev.action}</code>{' '}
+                    <code style={{ fontSize: '0.82rem', color: 'var(--teal)' }}>{ev.action}</code>{' '}
                     · {ev.details}
                   </div>
                   <div className="af-cell-sub">
