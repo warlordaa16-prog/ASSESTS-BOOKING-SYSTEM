@@ -27,8 +27,8 @@ export default defineConfig(() => {
           scope: '/',
           display: 'standalone',
           orientation: 'any',
-          theme_color: '#0b0811',
-          background_color: '#0b0811',
+          theme_color: '#071026',
+          background_color: '#071026',
           categories: ['medical', 'business', 'productivity'],
           icons: [
             {

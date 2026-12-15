@@ -1,10 +1,11 @@
 .af-auth-page {
   min-height: 100vh;
-  background-color: #0b0811;
+  background-color: #071026;
   background-image:
-    radial-gradient(ellipse 64% 50% at 15% 16%, rgba(74, 32, 98, 0.34), transparent 70%),
-    radial-gradient(ellipse 72% 58% at 86% 78%, rgba(232, 88, 22, 0.34), transparent 72%),
-    radial-gradient(ellipse 58% 42% at 50% 100%, rgba(145, 48, 12, 0.24), transparent 72%);
+    radial-gradient(ellipse 84% 68% at 14% 12%, rgba(29, 108, 242, 0.66), transparent 72%),
+    radial-gradient(ellipse 68% 54% at 46% 32%, rgba(37, 99, 235, 0.42), transparent 74%),
+    radial-gradient(ellipse 60% 48% at 18% 88%, rgba(29, 78, 216, 0.36), transparent 72%),
+    radial-gradient(ellipse 66% 54% at 88% 78%, rgba(232, 88, 22, 0.34), transparent 72%);
   color: #ffffff;
   display: flex;
   flex-direction: column;
@@ -50,11 +51,11 @@
   max-width: 460px;
   background: linear-gradient(
     162deg,
-    rgba(92, 40, 18, 0.56) 0%,
-    rgba(28, 17, 25, 0.92) 48%,
-    rgba(13, 10, 18, 0.97) 100%
+    rgba(28, 66, 148, 0.46) 0%,
+    rgba(16, 28, 62, 0.94) 50%,
+    rgba(9, 16, 38, 0.97) 100%
   );
-  border: 1px solid rgba(255, 162, 108, 0.24);
+  border: 1px solid rgba(130, 178, 255, 0.26);
   border-radius: 26px;
   padding: 28px 28px 24px;
   box-shadow:
