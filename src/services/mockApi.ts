@@ -1,0 +1,1424 @@
+import type {
+  AppNotification,
+  Asset,
+  AssetStatus,
+  AuditEvent,
+  AuthSession,
+  Booking,
+  BookingStatus,
+  CreateAssetPayload,
+  CreateBookingPayload,
+  InviteUserPayload,
+  RegisterPayload,
+  RegisterResponse,
+  ReportSummary,
+  User,
+  UserRole,
+  UserStatus,
+} from '../types';
+
+const API_BASE = (import.meta.env.VITE_API_URL ?? '').trim().replace(/\/+$/, '');
+const STORAGE_KEY = 'assetflow_preview_store_v1';
+const DEV_OTP_CODE = '482910';
+const ACTIVE_BOOKING_STATUSES: BookingStatus[] = ['Pending approval', 'Approved', 'Issued'];
+
+let memorySession: AuthSession | null = null;
+
+interface LocalUserRecord extends User {
+  password: string;
+}
+
+interface LocalOtpRecord {
+  email: string;
+  otp: string;
+  expiresAt: string;
+}
+
+interface LocalStore {
+  users: LocalUserRecord[];
+  otps: LocalOtpRecord[];
+  assets: Asset[];
+  bookings: Booking[];
+  notifications: AppNotification[];
+  auditEvents: AuditEvent[];
+}
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+function addDaysIsoDate(base: Date, offsetDays: number): string {
+  const d = new Date(base);
+  d.setUTCDate(d.getUTCDate() + offsetDays);
+  return d.toISOString().slice(0, 10);
+}
+
+function addHoursIso(base: Date, offsetHours: number): string {
+  return new Date(base.getTime() + offsetHours * 3600 * 1000).toISOString();
+}
+
+function makeInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'AF';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function stripPassword(user: LocalUserRecord): User {
+  const { password: _ignored, ...rest } = user;
+  return rest;
+}
+
+function datesOverlap(aStart: string, aEnd: string, bStart: string, bEnd: string): boolean {
+  return aStart <= bEnd && bStart <= aEnd;
+}
+
+function createInitialLocalStore(): LocalStore {
+  const now = new Date();
+  return {
+    users: [
+      {
+        id: 'usr-maya',
+        name: 'Maya Okello',
+        email: 'maya.okello@acme.org',
+        password: 'demo-password',
+        role: 'admin',
+        department: 'IT Operations',
+        status: 'Active',
+        avatarInitials: 'MO',
+        createdAt: addHoursIso(now, -24 * 60),
+      },
+      {
+        id: 'usr-samuel',
+        name: 'Samuel Kigozi',
+        email: 'samuel.kigozi@acme.org',
+        password: 'demo-password',
+        role: 'user',
+        department: 'Field Engineering',
+        status: 'Active',
+        avatarInitials: 'SK',
+        createdAt: addHoursIso(now, -24 * 48),
+      },
+      {
+        id: 'usr-grace',
+        name: 'Grace Namuli',
+        email: 'grace.namuli@acme.org',
+        password: 'demo-password',
+        role: 'user',
+        department: 'Communications',
+        status: 'Active',
+        avatarInitials: 'GN',
+        createdAt: addHoursIso(now, -24 * 40),
+      },
+      {
+        id: 'usr-david',
+        name: 'David Ochieng',
+        email: 'david.ochieng@acme.org',
+        password: 'demo-password',
+        role: 'admin',
+        department: 'Facilities & Logistics',
+        status: 'Active',
+        avatarInitials: 'DO',
+        createdAt: addHoursIso(now, -24 * 35),
+      },
+      {
+        id: 'usr-amina',
+        name: 'Amina Nakato',
+        email: 'amina.nakato@acme.org',
+        password: 'demo-password',
+        role: 'user',
+        department: 'Research & M&E',
+        status: 'Active',
+        avatarInitials: 'AN',
+        createdAt: addHoursIso(now, -24 * 22),
+      },
+    ],
+    otps: [],
+    assets: [
+      {
+        id: 'ast-mbp-01',
+        name: 'MacBook Pro 16" M3 Max',
+        category: 'Workstations',
+        tag: 'KLA-LPT-014',
+        location: 'Kampala HQ · Store A',
+        condition: 'Excellent',
+        icon: 'laptop',
+        status: 'In use',
+        serialNumber: 'C02YM4K8MD6R',
+        notes: '36GB RAM, calibrated display for field editing.',
+        createdAt: addHoursIso(now, -24 * 90),
+      },
+      {
+        id: 'ast-sony-02',
+        name: 'Sony FX3 Cinema Camera Kit',
+        category: 'AV & Media',
+        tag: 'KLA-CAM-008',
+        location: 'Kampala HQ · Media Cage',
+        condition: 'Excellent',
+        icon: 'camera',
+        status: 'Reserved',
+        serialNumber: 'SNY-FX3-8821',
+        notes: 'Includes 24-70mm GM II lens and dual NP-FZ100 batteries.',
+        createdAt: addHoursIso(now, -24 * 85),
+      },
+      {
+        id: 'ast-proj-03',
+        name: 'Epson EB-L530U Laser Projector',
+        category: 'Presentation',
+        tag: 'KLA-PRJ-003',
+        location: 'Boardroom Annex · Floor 2',
+        condition: 'Good',
+        icon: 'projector',
+        status: 'Available',
+        serialNumber: 'EPS-530U-4410',
+        notes: '5,200 lumens WUXGA projector with HDMI & USB-C kit.',
+        createdAt: addHoursIso(now, -24 * 75),
+      },
+      {
+        id: 'ast-rode-04',
+        name: 'Rode Wireless PRO Interview Kit',
+        category: 'Audio',
+        tag: 'KLA-AUD-019',
+        location: 'Kampala HQ · Media Cage',
+        condition: 'Excellent',
+        icon: 'audio',
+        status: 'In use',
+        serialNumber: 'RD-WPRO-912',
+        notes: 'Dual lavalier transmitters + charging case.',
+        createdAt: addHoursIso(now, -24 * 70),
+      },
+      {
+        id: 'ast-star-05',
+        name: 'Starlink Flat High-Performance Kit',
+        category: 'Field Connectivity',
+        tag: 'KLA-NET-004',
+        location: 'Logistics Bay · Shelf B2',
+        condition: 'Good',
+        icon: 'kit',
+        status: 'Available',
+        serialNumber: 'SLK-HP-3019',
+        notes: 'Ruggedized Pelican case with DC inverter.',
+        createdAt: addHoursIso(now, -24 * 60),
+      },
+      {
+        id: 'ast-ipad-06',
+        name: 'iPad Pro 13" Survey Tablet',
+        category: 'Field Tablets',
+        tag: 'KLA-TAB-021',
+        location: 'Kampala HQ · Store A',
+        condition: 'Good',
+        icon: 'tablet',
+        status: 'Available',
+        serialNumber: 'DLX-IPD-7741',
+        notes: 'Loaded with offline GIS maps and OtterBox case.',
+        createdAt: addHoursIso(now, -24 * 50),
+      },
+      {
+        id: 'ast-drone-07',
+        name: 'DJI Mavic 3 Enterprise Mapping Drone',
+        category: 'Survey & Aerial',
+        tag: 'KLA-UAV-002',
+        location: 'Maintenance Bench · Bay 1',
+        condition: 'Fair',
+        icon: 'drone',
+        status: 'Maintenance',
+        serialNumber: 'DJI-M3E-5582',
+        notes: 'Gimbal calibration and propeller inspection scheduled.',
+        createdAt: addHoursIso(now, -24 * 45),
+      },
+      {
+        id: 'ast-mon-08',
+        name: 'Dell UltraSharp 27" 4K Reference Monitor',
+        category: 'Displays',
+        tag: 'KLA-MON-011',
+        location: 'Kampala HQ · Store B',
+        condition: 'Excellent',
+        icon: 'monitor',
+        status: 'Available',
+        serialNumber: 'DL-U2723-6104',
+        notes: 'USB-C 90W hub monitor in padded flight case.',
+        createdAt: addHoursIso(now, -24 * 38),
+      },
+    ],
+    bookings: [
+      {
+        id: 'BK-2408',
+        assetId: 'ast-mbp-01',
+        assetName: 'MacBook Pro 16" M3 Max',
+        assetTag: 'KLA-LPT-014',
+        requesterId: 'usr-samuel',
+        requesterName: 'Samuel Kigozi',
+        requesterEmail: 'samuel.kigozi@acme.org',
+        department: 'Field Engineering',
+        start: addDaysIsoDate(now, -6),
+        end: addDaysIsoDate(now, -1),
+        purpose: 'Jinja solar telemetry firmware calibration and data export.',
+        status: 'Issued',
+        createdAt: addHoursIso(now, -24 * 7),
+        approvedAt: addHoursIso(now, -24 * 7 + 4),
+        issuedAt: addHoursIso(now, -24 * 6),
+        decisionBy: 'Maya Okello',
+      },
+      {
+        id: 'BK-2409',
+        assetId: 'ast-rode-04',
+        assetName: 'Rode Wireless PRO Interview Kit',
+        assetTag: 'KLA-AUD-019',
+        requesterId: 'usr-grace',
+        requesterName: 'Grace Namuli',
+        requesterEmail: 'grace.namuli@acme.org',
+        department: 'Communications',
+        start: addDaysIsoDate(now, -2),
+        end: addDaysIsoDate(now, 2),
+        purpose: 'Stakeholder documentary interviews across Wakiso district.',
+        status: 'Issued',
+        createdAt: addHoursIso(now, -24 * 3),
+        approvedAt: addHoursIso(now, -24 * 3 + 6),
+        issuedAt: addHoursIso(now, -24 * 2),
+        decisionBy: 'Maya Okello',
+      },
+      {
+        id: 'BK-2410',
+        assetId: 'ast-sony-02',
+        assetName: 'Sony FX3 Cinema Camera Kit',
+        assetTag: 'KLA-CAM-008',
+        requesterId: 'usr-grace',
+        requesterName: 'Grace Namuli',
+        requesterEmail: 'grace.namuli@acme.org',
+        department: 'Communications',
+        start: addDaysIsoDate(now, 1),
+        end: addDaysIsoDate(now, 4),
+        purpose: 'Annual impact film production at Kampala Innovation Hub.',
+        status: 'Approved',
+        createdAt: addHoursIso(now, -32),
+        approvedAt: addHoursIso(now, -24),
+        decisionBy: 'Maya Okello',
+      },
+      {
+        id: 'BK-2411',
+        assetId: 'ast-star-05',
+        assetName: 'Starlink Flat High-Performance Kit',
+        assetTag: 'KLA-NET-004',
+        requesterId: 'usr-amina',
+        requesterName: 'Amina Nakato',
+        requesterEmail: 'amina.nakato@acme.org',
+        department: 'Research & M&E',
+        start: addDaysIsoDate(now, 2),
+        end: addDaysIsoDate(now, 5),
+        purpose: 'Remote baseline survey uplink in Karamoja cluster.',
+        status: 'Pending approval',
+        createdAt: addHoursIso(now, -6),
+      },
+      {
+        id: 'BK-2412',
+        assetId: 'ast-proj-03',
+        assetName: 'Epson EB-L530U Laser Projector',
+        assetTag: 'KLA-PRJ-003',
+        requesterId: 'usr-samuel',
+        requesterName: 'Samuel Kigozi',
+        requesterEmail: 'samuel.kigozi@acme.org',
+        department: 'Field Engineering',
+        start: addDaysIsoDate(now, 3),
+        end: addDaysIsoDate(now, 4),
+        purpose: 'Q4 engineering architecture review workshop.',
+        status: 'Pending approval',
+        createdAt: addHoursIso(now, -3),
+      },
+      {
+        id: 'BK-2405',
+        assetId: 'ast-ipad-06',
+        assetName: 'iPad Pro 13" Survey Tablet',
+        assetTag: 'KLA-TAB-021',
+        requesterId: 'usr-amina',
+        requesterName: 'Amina Nakato',
+        requesterEmail: 'amina.nakato@acme.org',
+        department: 'Research & M&E',
+        start: addDaysIsoDate(now, -16),
+        end: addDaysIsoDate(now, -12),
+        purpose: 'Household GIS parcel verification in Mbale.',
+        status: 'Returned',
+        createdAt: addHoursIso(now, -24 * 17),
+        approvedAt: addHoursIso(now, -24 * 17 + 5),
+        issuedAt: addHoursIso(now, -24 * 16),
+        returnedAt: addHoursIso(now, -24 * 12),
+        decisionBy: 'David Ochieng',
+      },
+      {
+        id: 'BK-2404',
+        assetId: 'ast-mon-08',
+        assetName: 'Dell UltraSharp 27" 4K Reference Monitor',
+        assetTag: 'KLA-MON-011',
+        requesterId: 'usr-grace',
+        requesterName: 'Grace Namuli',
+        requesterEmail: 'grace.namuli@acme.org',
+        department: 'Communications',
+        start: addDaysIsoDate(now, -23),
+        end: addDaysIsoDate(now, -19),
+        purpose: 'Color grading for regional partner showcase.',
+        status: 'Returned',
+        createdAt: addHoursIso(now, -24 * 25),
+        approvedAt: addHoursIso(now, -24 * 24 + 8),
+        issuedAt: addHoursIso(now, -24 * 23),
+        returnedAt: addHoursIso(now, -24 * 19),
+        decisionBy: 'Maya Okello',
+      },
+      {
+        id: 'BK-2403',
+        assetId: 'ast-star-05',
+        assetName: 'Starlink Flat High-Performance Kit',
+        assetTag: 'KLA-NET-004',
+        requesterId: 'usr-samuel',
+        requesterName: 'Samuel Kigozi',
+        requesterEmail: 'samuel.kigozi@acme.org',
+        department: 'Field Engineering',
+        start: addDaysIsoDate(now, -32),
+        end: addDaysIsoDate(now, -28),
+        purpose: 'Backup connectivity for Gulu substation audit.',
+        status: 'Returned',
+        createdAt: addHoursIso(now, -24 * 34),
+        approvedAt: addHoursIso(now, -24 * 34 + 30),
+        issuedAt: addHoursIso(now, -24 * 32),
+        returnedAt: addHoursIso(now, -24 * 28),
+        decisionBy: 'Maya Okello',
+      },
+      {
+        id: 'BK-2402',
+        assetId: 'ast-drone-07',
+        assetName: 'DJI Mavic 3 Enterprise Mapping Drone',
+        assetTag: 'KLA-UAV-002',
+        requesterId: 'usr-amina',
+        requesterName: 'Amina Nakato',
+        requesterEmail: 'amina.nakato@acme.org',
+        department: 'Research & M&E',
+        start: addDaysIsoDate(now, -10),
+        end: addDaysIsoDate(now, -8),
+        purpose: 'Wetland boundary orthomosaic capture.',
+        status: 'Rejected',
+        createdAt: addHoursIso(now, -24 * 12),
+        rejectedAt: addHoursIso(now, -24 * 11),
+        decisionBy: 'David Ochieng',
+        notes: 'Deferred pending scheduled gimbal maintenance.',
+      },
+    ],
+    notifications: [
+      {
+        id: 'ntf-1',
+        title: 'New booking awaits approval',
+        message: 'Samuel Kigozi requested Epson EB-L530U Laser Projector (BK-2412).',
+        type: 'booking',
+        read: false,
+        createdAt: addHoursIso(now, -3),
+        relatedBookingId: 'BK-2412',
+      },
+      {
+        id: 'ntf-2',
+        title: 'Field connectivity request',
+        message: 'Amina Nakato requested Starlink Flat High-Performance Kit (BK-2411).',
+        type: 'booking',
+        read: false,
+        createdAt: addHoursIso(now, -6),
+        relatedBookingId: 'BK-2411',
+      },
+      {
+        id: 'ntf-3',
+        title: 'Overdue return alert',
+        message: 'MacBook Pro 16" M3 Max (BK-2408) passed its scheduled return date.',
+        type: 'return',
+        read: false,
+        createdAt: addHoursIso(now, -12),
+        relatedBookingId: 'BK-2408',
+      },
+      {
+        id: 'ntf-4',
+        title: 'Booking approved',
+        message: 'Sony FX3 Cinema Camera Kit (BK-2410) was approved for Grace Namuli.',
+        type: 'approval',
+        read: true,
+        createdAt: addHoursIso(now, -24),
+        relatedBookingId: 'BK-2410',
+      },
+    ],
+    auditEvents: [
+      {
+        id: 'aud-1',
+        action: 'booking.created',
+        actorId: 'usr-samuel',
+        actorName: 'Samuel Kigozi',
+        actorEmail: 'samuel.kigozi@acme.org',
+        targetType: 'booking',
+        targetId: 'BK-2412',
+        details: 'Requested Epson EB-L530U Laser Projector for Q4 engineering architecture review workshop.',
+        createdAt: addHoursIso(now, -3),
+      },
+      {
+        id: 'aud-2',
+        action: 'booking.created',
+        actorId: 'usr-amina',
+        actorName: 'Amina Nakato',
+        actorEmail: 'amina.nakato@acme.org',
+        targetType: 'booking',
+        targetId: 'BK-2411',
+        details: 'Requested Starlink Flat High-Performance Kit for Karamoja survey uplink.',
+        createdAt: addHoursIso(now, -6),
+      },
+      {
+        id: 'aud-3',
+        action: 'booking.status_changed',
+        actorId: 'usr-maya',
+        actorName: 'Maya Okello',
+        actorEmail: 'maya.okello@acme.org',
+        targetType: 'booking',
+        targetId: 'BK-2410',
+        details: 'Changed BK-2410 status from Pending approval to Approved.',
+        createdAt: addHoursIso(now, -24),
+      },
+      {
+        id: 'aud-4',
+        action: 'booking.status_changed',
+        actorId: 'usr-maya',
+        actorName: 'Maya Okello',
+        actorEmail: 'maya.okello@acme.org',
+        targetType: 'booking',
+        targetId: 'BK-2409',
+        details: 'Issued Rode Wireless PRO Interview Kit (BK-2409) to Grace Namuli.',
+        createdAt: addHoursIso(now, -48),
+      },
+      {
+        id: 'aud-5',
+        action: 'asset.updated',
+        actorId: 'usr-david',
+        actorName: 'David Ochieng',
+        actorEmail: 'david.ochieng@acme.org',
+        targetType: 'asset',
+        targetId: 'ast-drone-07',
+        details: 'Flagged DJI Mavic 3 Enterprise Mapping Drone as Maintenance.',
+        createdAt: addHoursIso(now, -24 * 11),
+      },
+    ],
+  };
+}
+
+function loadLocalStore(): LocalStore {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      return JSON.parse(raw) as LocalStore;
+    }
+  } catch {
+    // Ignore storage read errors and fall back to fresh seed
+  }
+  const seeded = createInitialLocalStore();
+  saveLocalStore(seeded);
+  return seeded;
+}
+
+function saveLocalStore(store: LocalStore): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+  } catch {
+    // Ignore storage quota errors in restricted preview contexts
+  }
+}
+
+function requireLocalSession(): User {
+  if (!memorySession) {
+    throw new ApiError('Authentication required.', 401);
+  }
+  return memorySession.user;
+}
+
+function requireLocalAdmin(): User {
+  const user = requireLocalSession();
+  if (user.role !== 'admin') {
+    throw new ApiError('Administrator access required.', 403);
+  }
+  return user;
+}
+
+function recomputeLocalAssetStatus(store: LocalStore, asset: Asset): void {
+  if (asset.status === 'Maintenance') return;
+  const assetBookings = store.bookings.filter((b) => b.assetId === asset.id);
+  if (assetBookings.some((b) => b.status === 'Issued')) {
+    asset.status = 'In use';
+  } else if (assetBookings.some((b) => b.status === 'Approved')) {
+    asset.status = 'Reserved';
+  } else {
+    asset.status = 'Available';
+  }
+}
+
+function computeLocalReport(store: LocalStore, period: '8w' | 'all'): ReportSummary {
+  const now = new Date();
+  const eightWeeksAgoMs = now.getTime() - 56 * 24 * 60 * 60 * 1000;
+  const scopedBookings =
+    period === '8w'
+      ? store.bookings.filter((b) => Date.parse(b.createdAt) >= eightWeeksAgoMs)
+      : store.bookings;
+
+  const currentMonthPrefix = now.toISOString().slice(0, 7);
+  const bookingsThisMonth = store.bookings.filter(
+    (b) => b.createdAt.slice(0, 7) === currentMonthPrefix || b.start.slice(0, 7) === currentMonthPrefix,
+  ).length;
+
+  const tatDurations = scopedBookings
+    .map((b) => {
+      const decisionTime = b.approvedAt || b.rejectedAt;
+      if (!decisionTime) return null;
+      return Math.max(0.5, (Date.parse(decisionTime) - Date.parse(b.createdAt)) / 3600000);
+    })
+    .filter((v): v is number => v !== null);
+
+  const averageTatHours =
+    tatDurations.length > 0
+      ? Number((tatDurations.reduce((a, b) => a + b, 0) / tatDurations.length).toFixed(1))
+      : 0;
+
+  const under24hCount = tatDurations.filter((h) => h <= 24).length;
+  const over24hCount = tatDurations.filter((h) => h > 24).length;
+
+  const decided = scopedBookings.filter((b) => b.status !== 'Pending approval');
+  const approvedCount = decided.filter((b) => b.status !== 'Rejected').length;
+  const approvalRate = decided.length > 0 ? Math.round((approvedCount / decided.length) * 100) : 100;
+
+  const returned = scopedBookings.filter((b) => b.status === 'Returned');
+  const onTimeCount = returned.filter((b) => {
+    if (!b.returnedAt) return true;
+    return b.returnedAt.slice(0, 10) <= b.end;
+  }).length;
+  const onTimeReturnRate = returned.length > 0 ? Math.round((onTimeCount / returned.length) * 100) : 100;
+
+  const weeklyTrend: ReportSummary['weeklyTrend'] = [];
+  for (let i = 7; i >= 0; i--) {
+    const bucketEnd = new Date(now.getTime() - i * 7 * 24 * 60 * 60 * 1000);
+    const bucketStart = new Date(bucketEnd.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const label = bucketEnd.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    const matches = scopedBookings.filter((b) => {
+      const ts = Date.parse(b.createdAt);
+      return ts > bucketStart.getTime() && ts <= bucketEnd.getTime();
+    });
+    const onTime = matches.filter(
+      (b) => b.status === 'Returned' && (!b.returnedAt || b.returnedAt.slice(0, 10) <= b.end),
+    ).length;
+    weeklyTrend.push({ weekLabel: label, count: matches.length, returnedOnTime: onTime });
+  }
+
+  const deptCounts = new Map<string, number>();
+  for (const b of scopedBookings) {
+    deptCounts.set(b.department, (deptCounts.get(b.department) || 0) + 1);
+  }
+
+  const catCounts = new Map<string, number>();
+  for (const b of scopedBookings) {
+    const asset = store.assets.find((a) => a.id === b.assetId);
+    const cat = asset?.category || 'Other';
+    catCounts.set(cat, (catCounts.get(cat) || 0) + 1);
+  }
+
+  return {
+    period,
+    bookingsThisMonth,
+    totalBookings: scopedBookings.length,
+    averageTatHours,
+    approvalRate,
+    under24hCount,
+    over24hCount,
+    onTimeReturnRate,
+    weeklyTrend,
+    byDepartment: Array.from(deptCounts.entries())
+      .map(([department, count]) => ({ department, count }))
+      .sort((a, b) => b.count - a.count),
+    byCategory: Array.from(catCounts.entries())
+      .map(([category, count]) => ({ category, count }))
+      .sort((a, b) => b.count - a.count),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Remote HTTP helper with seamless local fallback when VITE_API_URL is unset
+// or unreachable
+// ---------------------------------------------------------------------------
+async function requestWithFallback<T>(
+  path: string,
+  init: RequestInit | undefined,
+  localFallback: () => T,
+): Promise<T> {
+  if (!API_BASE) {
+    return localFallback();
+  }
+
+  try {
+    const headers = new Headers(init?.headers);
+    if (!headers.has('Content-Type') && init?.body) {
+      headers.set('Content-Type', 'application/json');
+    }
+    if (memorySession?.token && !headers.has('Authorization')) {
+      headers.set('Authorization', `Bearer ${memorySession.token}`);
+    }
+
+    const res = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers,
+    });
+
+    const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
+    if (!res.ok) {
+      throw new ApiError(data.error || `Request failed (${res.status})`, res.status);
+    }
+    return data;
+  } catch (err) {
+    if (err instanceof ApiError) {
+      throw err;
+    }
+    // Network / unreachable API server -> fall back to preview local store
+    return localFallback();
+  }
+}
+
+export const api = {
+  getMode(): 'api' | 'local' {
+    if (memorySession) return memorySession.mode;
+    return API_BASE ? 'api' : 'local';
+  },
+
+  auth: {
+    async login(email: string, password: string): Promise<AuthSession> {
+      const cleanEmail = email.trim().toLowerCase();
+      if (!cleanEmail || !password) {
+        throw new ApiError('Work email and password are required.', 400);
+      }
+
+      if (API_BASE) {
+        try {
+          const res = await fetch(`${API_BASE}/api/auth/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: cleanEmail, password }),
+          });
+          const data = (await res.json().catch(() => ({}))) as {
+            error?: string;
+            token?: string;
+            expiresAt?: string;
+            user?: User;
+          };
+          if (!res.ok) {
+            throw new ApiError(data.error || 'Unable to sign in.', res.status);
+          }
+          if (data.token && data.user && data.expiresAt) {
+            memorySession = {
+              token: data.token,
+              user: data.user,
+              expiresAt: data.expiresAt,
+              mode: 'api',
+            };
+            return memorySession;
+          }
+        } catch (err) {
+          if (err instanceof ApiError) throw err;
+        }
+      }
+
+      const store = loadLocalStore();
+      const user = store.users.find((u) => u.email.toLowerCase() === cleanEmail);
+      if (!user || user.password !== password) {
+        throw new ApiError('Invalid work email or password.', 401);
+      }
+      if (user.status === 'Pending') {
+        throw new ApiError('Account pending OTP activation. Enter your 6-digit code first.', 403);
+      }
+      if (user.status === 'Inactive') {
+        throw new ApiError('This account has been deactivated by an administrator.', 403);
+      }
+
+      const publicUser = stripPassword(user);
+      store.auditEvents.unshift({
+        id: `aud-${Date.now().toString(36)}`,
+        action: 'user.login',
+        actorId: publicUser.id,
+        actorName: publicUser.name,
+        actorEmail: publicUser.email,
+        targetType: 'session',
+        targetId: publicUser.id,
+        details: `${publicUser.name} signed in to AssetFlow.`,
+        createdAt: new Date().toISOString(),
+      });
+      saveLocalStore(store);
+
+      memorySession = {
+        token: `local-${Math.random().toString(36).slice(2)}`,
+        user: publicUser,
+        expiresAt: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
+        mode: 'local',
+      };
+      return memorySession;
+    },
+
+    async loginDemo(): Promise<AuthSession> {
+      return api.auth.login('maya.okello@acme.org', 'demo-password');
+    },
+
+    async register(payload: RegisterPayload): Promise<RegisterResponse> {
+      const cleanName = payload.name.trim();
+      const cleanDept = payload.department.trim();
+      const cleanEmail = payload.email.trim().toLowerCase();
+      if (cleanName.length < 2 || cleanDept.length < 2 || !cleanEmail.includes('@') || payload.password.length < 6) {
+        throw new ApiError(
+          'Enter full name, department, valid work email, and a password of at least 6 characters.',
+          400,
+        );
+      }
+
+      return requestWithFallback<RegisterResponse>(
+        '/api/auth/register',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            name: cleanName,
+            department: cleanDept,
+            email: cleanEmail,
+            password: payload.password,
+          }),
+        },
+        () => {
+          const store = loadLocalStore();
+          const existing = store.users.find((u) => u.email.toLowerCase() === cleanEmail);
+          if (existing && existing.status === 'Active') {
+            throw new ApiError('An active account with this email already exists.', 409);
+          }
+
+          const nowIso = new Date().toISOString();
+          let userId: string;
+          if (existing) {
+            existing.name = cleanName;
+            existing.department = cleanDept;
+            existing.password = payload.password;
+            existing.status = 'Pending';
+            existing.avatarInitials = makeInitials(cleanName);
+            userId = existing.id;
+          } else {
+            userId = `usr-${Date.now().toString(36)}`;
+            store.users.push({
+              id: userId,
+              name: cleanName,
+              email: cleanEmail,
+              password: payload.password,
+              role: 'user',
+              department: cleanDept,
+              status: 'Pending',
+              avatarInitials: makeInitials(cleanName),
+              createdAt: nowIso,
+            });
+          }
+
+          store.otps = store.otps.filter((o) => o.email !== cleanEmail);
+          store.otps.push({
+            email: cleanEmail,
+            otp: DEV_OTP_CODE,
+            expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+          });
+
+          store.auditEvents.unshift({
+            id: `aud-${Date.now().toString(36)}`,
+            action: 'user.registered',
+            actorId: userId,
+            actorName: cleanName,
+            actorEmail: cleanEmail,
+            targetType: 'user',
+            targetId: userId,
+            details: `Registered account for ${cleanEmail} (${cleanDept}), awaiting OTP activation.`,
+            createdAt: nowIso,
+          });
+          saveLocalStore(store);
+
+          return {
+            message: 'Verification code generated. Enter 482910 to activate your workspace account.',
+            email: cleanEmail,
+            devOtp: DEV_OTP_CODE,
+          };
+        },
+      );
+    },
+
+    async activate(email: string, otp: string): Promise<AuthSession> {
+      const cleanEmail = email.trim().toLowerCase();
+      const cleanOtp = otp.trim();
+      if (!cleanEmail || !/^\d{6}$/.test(cleanOtp)) {
+        throw new ApiError('Enter a valid 6-digit verification code.', 400);
+      }
+
+      if (API_BASE) {
+        try {
+          const res = await fetch(`${API_BASE}/api/auth/activate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: cleanEmail, otp: cleanOtp }),
+          });
+          const data = (await res.json().catch(() => ({}))) as {
+            error?: string;
+            token?: string;
+            expiresAt?: string;
+            user?: User;
+          };
+          if (!res.ok) {
+            throw new ApiError(data.error || 'OTP activation failed.', res.status);
+          }
+          if (data.token && data.user && data.expiresAt) {
+            memorySession = {
+              token: data.token,
+              user: data.user,
+              expiresAt: data.expiresAt,
+              mode: 'api',
+            };
+            return memorySession;
+          }
+        } catch (err) {
+          if (err instanceof ApiError) throw err;
+        }
+      }
+
+      const store = loadLocalStore();
+      const otpEntry = store.otps.find((o) => o.email === cleanEmail);
+      if (!otpEntry) {
+        throw new ApiError('No pending verification code found for this email.', 400);
+      }
+      if (Date.parse(otpEntry.expiresAt) <= Date.now()) {
+        store.otps = store.otps.filter((o) => o.email !== cleanEmail);
+        saveLocalStore(store);
+        throw new ApiError('Verification code expired. Please register again.', 400);
+      }
+      if (otpEntry.otp !== cleanOtp) {
+        throw new ApiError('Invalid verification code. Please check and try again.', 400);
+      }
+
+      const user = store.users.find((u) => u.email.toLowerCase() === cleanEmail);
+      if (!user) {
+        throw new ApiError('Account not found.', 404);
+      }
+
+      user.status = 'Active';
+      store.otps = store.otps.filter((o) => o.email !== cleanEmail);
+      const publicUser = stripPassword(user);
+
+      store.auditEvents.unshift({
+        id: `aud-${Date.now().toString(36)}`,
+        action: 'user.activated',
+        actorId: publicUser.id,
+        actorName: publicUser.name,
+        actorEmail: publicUser.email,
+        targetType: 'user',
+        targetId: publicUser.id,
+        details: `Activated workspace access for ${publicUser.email} via 6-digit OTP.`,
+        createdAt: new Date().toISOString(),
+      });
+      saveLocalStore(store);
+
+      memorySession = {
+        token: `local-${Math.random().toString(36).slice(2)}`,
+        user: publicUser,
+        expiresAt: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
+        mode: 'local',
+      };
+      return memorySession;
+    },
+
+    async logout(): Promise<void> {
+      if (API_BASE && memorySession?.mode === 'api') {
+        try {
+          await fetch(`${API_BASE}/api/auth/logout`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${memorySession.token}` },
+          });
+        } catch {
+          // Always clear local session regardless of network errors
+        }
+      }
+      memorySession = null;
+    },
+
+    getSession(): AuthSession | null {
+      return memorySession;
+    },
+  },
+
+  users: {
+    async list(): Promise<User[]> {
+      const data = await requestWithFallback<{ users: User[] }>(
+        '/api/users',
+        { method: 'GET' },
+        () => {
+          requireLocalSession();
+          const store = loadLocalStore();
+          return { users: store.users.map(stripPassword) };
+        },
+      );
+      return data.users;
+    },
+
+    async invite(payload: InviteUserPayload): Promise<User> {
+      const data = await requestWithFallback<{ user: User }>(
+        '/api/users/invite',
+        { method: 'POST', body: JSON.stringify(payload) },
+        () => {
+          const actor = requireLocalAdmin();
+          const cleanName = payload.name.trim();
+          const cleanEmail = payload.email.trim().toLowerCase();
+          const cleanDept = payload.department.trim();
+          if (cleanName.length < 2 || !cleanEmail.includes('@') || cleanDept.length < 2) {
+            throw new ApiError('Provide full name, valid email, role, and department.', 400);
+          }
+
+          const store = loadLocalStore();
+          if (store.users.some((u) => u.email.toLowerCase() === cleanEmail)) {
+            throw new ApiError('A team member with that email already exists.', 409);
+          }
+
+          const created: LocalUserRecord = {
+            id: `usr-${Date.now().toString(36)}`,
+            name: cleanName,
+            email: cleanEmail,
+            password: 'demo-password',
+            role: payload.role === 'admin' ? 'admin' : 'user',
+            department: cleanDept,
+            status: 'Active',
+            avatarInitials: makeInitials(cleanName),
+            createdAt: new Date().toISOString(),
+          };
+          store.users.push(created);
+          store.auditEvents.unshift({
+            id: `aud-${Date.now().toString(36)}`,
+            action: 'user.invited',
+            actorId: actor.id,
+            actorName: actor.name,
+            actorEmail: actor.email,
+            targetType: 'user',
+            targetId: created.id,
+            details: `Invited ${created.name} (${created.email}) as ${created.role} in ${created.department}.`,
+            createdAt: new Date().toISOString(),
+          });
+          saveLocalStore(store);
+          return { user: stripPassword(created) };
+        },
+      );
+      return data.user;
+    },
+
+    async update(
+      id: string,
+      patch: Partial<{ role: UserRole; status: UserStatus; department: string }>,
+    ): Promise<User> {
+      const data = await requestWithFallback<{ user: User }>(
+        `/api/users/${encodeURIComponent(id)}`,
+        { method: 'PATCH', body: JSON.stringify(patch) },
+        () => {
+          const actor = requireLocalAdmin();
+          const store = loadLocalStore();
+          const target = store.users.find((u) => u.id === id);
+          if (!target) throw new ApiError('User not found.', 404);
+
+          const activeAdmins = store.users.filter((u) => u.role === 'admin' && u.status === 'Active');
+          const isLastActiveAdmin =
+            target.role === 'admin' && target.status === 'Active' && activeAdmins.length <= 1;
+
+          if (isLastActiveAdmin && (patch.role === 'user' || patch.status === 'Inactive')) {
+            throw new ApiError('At least one active administrator is required.', 400);
+          }
+
+          if (patch.role) target.role = patch.role;
+          if (patch.status) target.status = patch.status;
+          if (patch.department && patch.department.trim().length >= 2) {
+            target.department = patch.department.trim();
+          }
+
+          store.auditEvents.unshift({
+            id: `aud-${Date.now().toString(36)}`,
+            action: 'user.updated',
+            actorId: actor.id,
+            actorName: actor.name,
+            actorEmail: actor.email,
+            targetType: 'user',
+            targetId: target.id,
+            details: `Updated ${target.name} (${target.role}, ${target.status}).`,
+            createdAt: new Date().toISOString(),
+          });
+          saveLocalStore(store);
+          return { user: stripPassword(target) };
+        },
+      );
+      return data.user;
+    },
+  },
+
+  assets: {
+    async list(): Promise<Asset[]> {
+      const data = await requestWithFallback<{ assets: Asset[] }>(
+        '/api/assets',
+        { method: 'GET' },
+        () => {
+          requireLocalSession();
+          return { assets: loadLocalStore().assets };
+        },
+      );
+      return data.assets;
+    },
+
+    async create(payload: CreateAssetPayload): Promise<Asset> {
+      const data = await requestWithFallback<{ asset: Asset }>(
+        '/api/assets',
+        { method: 'POST', body: JSON.stringify(payload) },
+        () => {
+          const actor = requireLocalAdmin();
+          const cleanName = payload.name.trim();
+          const cleanCategory = payload.category.trim();
+          const cleanTag = payload.tag.trim().toUpperCase();
+          const cleanLocation = payload.location.trim();
+
+          if (!cleanName || !cleanCategory || !cleanTag || !cleanLocation) {
+            throw new ApiError('Asset name, category, unique tag, and location are required.', 400);
+          }
+
+          const store = loadLocalStore();
+          if (store.assets.some((a) => a.tag.toUpperCase() === cleanTag)) {
+            throw new ApiError(`Asset tag ${cleanTag} already exists.`, 409);
+          }
+
+          const asset: Asset = {
+            id: `ast-${Date.now().toString(36)}`,
+            name: cleanName,
+            category: cleanCategory,
+            tag: cleanTag,
+            location: cleanLocation,
+            condition: payload.condition,
+            icon: payload.icon,
+            status: payload.status,
+            serialNumber: payload.serialNumber?.trim() || undefined,
+            notes: payload.notes?.trim() || undefined,
+            createdAt: new Date().toISOString(),
+          };
+          store.assets.unshift(asset);
+          store.auditEvents.unshift({
+            id: `aud-${Date.now().toString(36)}`,
+            action: 'asset.created',
+            actorId: actor.id,
+            actorName: actor.name,
+            actorEmail: actor.email,
+            targetType: 'asset',
+            targetId: asset.id,
+            details: `Added asset ${asset.name} (${asset.tag}) in ${asset.location}.`,
+            createdAt: new Date().toISOString(),
+          });
+          saveLocalStore(store);
+          return { asset };
+        },
+      );
+      return data.asset;
+    },
+
+    async update(
+      id: string,
+      patch: Partial<{ status: AssetStatus; condition: Asset['condition']; location: string; notes: string }>,
+    ): Promise<Asset> {
+      const data = await requestWithFallback<{ asset: Asset }>(
+        `/api/assets/${encodeURIComponent(id)}`,
+        { method: 'PATCH', body: JSON.stringify(patch) },
+        () => {
+          const actor = requireLocalAdmin();
+          const store = loadLocalStore();
+          const asset = store.assets.find((a) => a.id === id);
+          if (!asset) throw new ApiError('Asset not found.', 404);
+
+          if (patch.status) {
+            const hasIssued = store.bookings.some((b) => b.assetId === asset.id && b.status === 'Issued');
+            if (patch.status === 'Available' && hasIssued) {
+              throw new ApiError(
+                'Cannot mark asset Available while an issued booking is still checked out.',
+                409,
+              );
+            }
+            asset.status = patch.status;
+            if (patch.status !== 'Maintenance') {
+              recomputeLocalAssetStatus(store, asset);
+            }
+          }
+          if (patch.condition) asset.condition = patch.condition;
+          if (patch.location?.trim()) asset.location = patch.location.trim();
+          if (patch.notes !== undefined) asset.notes = patch.notes.trim();
+
+          store.auditEvents.unshift({
+            id: `aud-${Date.now().toString(36)}`,
+            action: 'asset.updated',
+            actorId: actor.id,
+            actorName: actor.name,
+            actorEmail: actor.email,
+            targetType: 'asset',
+            targetId: asset.id,
+            details: `Updated ${asset.name} (${asset.tag}) status to ${asset.status}.`,
+            createdAt: new Date().toISOString(),
+          });
+          saveLocalStore(store);
+          return { asset };
+        },
+      );
+      return data.asset;
+    },
+  },
+
+  bookings: {
+    async list(): Promise<Booking[]> {
+      const data = await requestWithFallback<{ bookings: Booking[] }>(
+        '/api/bookings',
+        { method: 'GET' },
+        () => {
+          requireLocalSession();
+          const bookings = [...loadLocalStore().bookings].sort(
+            (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
+          );
+          return { bookings };
+        },
+      );
+      return data.bookings;
+    },
+
+    async create(payload: CreateBookingPayload): Promise<Booking> {
+      const data = await requestWithFallback<{ booking: Booking }>(
+        '/api/bookings',
+        { method: 'POST', body: JSON.stringify(payload) },
+        () => {
+          const actor = requireLocalSession();
+          const cleanPurpose = payload.purpose.trim();
+          if (!payload.assetId || !payload.start || !payload.end) {
+            throw new ApiError('Select an asset and valid start and return dates.', 400);
+          }
+          if (payload.end < payload.start) {
+            throw new ApiError('Return date must be on or after the start date.', 400);
+          }
+          if (cleanPurpose.length < 3) {
+            throw new ApiError('Purpose must be at least 3 characters.', 400);
+          }
+
+          const store = loadLocalStore();
+          const asset = store.assets.find((a) => a.id === payload.assetId);
+          if (!asset) throw new ApiError('Selected asset was not found.', 404);
+          if (asset.status === 'Maintenance') {
+            throw new ApiError(`${asset.name} is under maintenance and cannot be booked.`, 409);
+          }
+
+          const conflict = store.bookings.find(
+            (b) =>
+              b.assetId === asset.id &&
+              ACTIVE_BOOKING_STATUSES.includes(b.status) &&
+              datesOverlap(payload.start, payload.end, b.start, b.end),
+          );
+          if (conflict) {
+            throw new ApiError(
+              `Date conflict with ${conflict.id} (${conflict.start} to ${conflict.end}, ${conflict.status}).`,
+              409,
+            );
+          }
+
+          const booking: Booking = {
+            id: `BK-${2413 + store.bookings.length}`,
+            assetId: asset.id,
+            assetName: asset.name,
+            assetTag: asset.tag,
+            requesterId: actor.id,
+            requesterName: actor.name,
+            requesterEmail: actor.email,
+            department: actor.department,
+            start: payload.start,
+            end: payload.end,
+            purpose: cleanPurpose,
+            status: 'Pending approval',
+            notes: payload.notes?.trim() || undefined,
+            createdAt: new Date().toISOString(),
+          };
+          store.bookings.unshift(booking);
+          store.notifications.unshift({
+            id: `ntf-${Date.now().toString(36)}`,
+            title: 'New booking awaits approval',
+            message: `${actor.name} requested ${asset.name} (${booking.id}).`,
+            type: 'booking',
+            read: false,
+            createdAt: booking.createdAt,
+            relatedBookingId: booking.id,
+          });
+          store.auditEvents.unshift({
+            id: `aud-${Date.now().toString(36)}`,
+            action: 'booking.created',
+            actorId: actor.id,
+            actorName: actor.name,
+            actorEmail: actor.email,
+            targetType: 'booking',
+            targetId: booking.id,
+            details: `Requested ${asset.name} (${asset.tag}) from ${payload.start} to ${payload.end}.`,
+            createdAt: booking.createdAt,
+          });
+          saveLocalStore(store);
+          return { booking };
+        },
+      );
+      return data.booking;
+    },
+
+    async updateStatus(
+      id: string,
+      status: BookingStatus,
+      notes?: string,
+    ): Promise<{ booking: Booking; asset?: Asset }> {
+      return requestWithFallback<{ booking: Booking; asset?: Asset }>(
+        `/api/bookings/${encodeURIComponent(id)}/status`,
+        { method: 'PATCH', body: JSON.stringify({ status, notes }) },
+        () => {
+          const actor = requireLocalSession();
+          const store = loadLocalStore();
+          const booking = store.bookings.find((b) => b.id === id);
+          if (!booking) throw new ApiError('Booking not found.', 404);
+
+          const allowedTransitions: Record<BookingStatus, BookingStatus[]> = {
+            'Pending approval': ['Approved', 'Rejected'],
+            Approved: ['Issued', 'Rejected'],
+            Issued: ['Returned'],
+            Returned: [],
+            Rejected: [],
+          };
+          if (!allowedTransitions[booking.status].includes(status)) {
+            throw new ApiError(`Cannot change status from ${booking.status} to ${status}.`, 400);
+          }
+
+          const isAdmin = actor.role === 'admin';
+          const isRequester = booking.requesterId === actor.id;
+          if (status === 'Returned') {
+            if (!isAdmin && !isRequester) {
+              throw new ApiError('Only an administrator or requester can mark an asset returned.', 403);
+            }
+          } else if (!isAdmin) {
+            throw new ApiError('Administrator access required for booking approvals and checkouts.', 403);
+          }
+
+          const prevStatus = booking.status;
+          const nowIso = new Date().toISOString();
+          booking.status = status;
+          booking.decisionBy = actor.name;
+          if (notes?.trim()) booking.notes = notes.trim();
+          if (status === 'Approved') booking.approvedAt = nowIso;
+          if (status === 'Issued') booking.issuedAt = nowIso;
+          if (status === 'Returned') booking.returnedAt = nowIso;
+          if (status === 'Rejected') booking.rejectedAt = nowIso;
+
+          const asset = store.assets.find((a) => a.id === booking.assetId);
+          if (asset) {
+            recomputeLocalAssetStatus(store, asset);
+          }
+
+          store.notifications.unshift({
+            id: `ntf-${Date.now().toString(36)}`,
+            userId: booking.requesterId,
+            title: `Booking ${status.toLowerCase()}`,
+            message: `${booking.assetName} (${booking.id}) updated to ${status} by ${actor.name}.`,
+            type: status === 'Returned' ? 'return' : 'approval',
+            read: false,
+            createdAt: nowIso,
+            relatedBookingId: booking.id,
+          });
+          store.auditEvents.unshift({
+            id: `aud-${Date.now().toString(36)}`,
+            action: 'booking.status_changed',
+            actorId: actor.id,
+            actorName: actor.name,
+            actorEmail: actor.email,
+            targetType: 'booking',
+            targetId: booking.id,
+            details: `Changed ${booking.id} (${booking.assetTag}) from ${prevStatus} to ${status}.`,
+            createdAt: nowIso,
+          });
+          saveLocalStore(store);
+          return { booking, asset };
+        },
+      );
+    },
+  },
+
+  notifications: {
+    async list(): Promise<AppNotification[]> {
+      const data = await requestWithFallback<{ notifications: AppNotification[] }>(
+        '/api/notifications',
+        { method: 'GET' },
+        () => {
+          requireLocalSession();
+          const list = [...loadLocalStore().notifications].sort(
+            (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
+          );
+          return { notifications: list };
+        },
+      );
+      return data.notifications;
+    },
+
+    async markRead(id: string): Promise<AppNotification> {
+      const data = await requestWithFallback<{ notification: AppNotification }>(
+        `/api/notifications/${encodeURIComponent(id)}/read`,
+        { method: 'PATCH' },
+        () => {
+          requireLocalSession();
+          const store = loadLocalStore();
+          const item = store.notifications.find((n) => n.id === id);
+          if (!item) throw new ApiError('Notification not found.', 404);
+          item.read = true;
+          saveLocalStore(store);
+          return { notification: item };
+        },
+      );
+      return data.notification;
+    },
+
+    async markAllRead(): Promise<void> {
+      await requestWithFallback<{ ok: boolean }>(
+        '/api/notifications/read-all',
+        { method: 'PATCH' },
+        () => {
+          requireLocalSession();
+          const store = loadLocalStore();
+          for (const item of store.notifications) {
+            item.read = true;
+          }
+          saveLocalStore(store);
+          return { ok: true };
+        },
+      );
+    },
+  },
+
+  auditEvents: {
+    async list(): Promise<AuditEvent[]> {
+      const data = await requestWithFallback<{ auditEvents: AuditEvent[] }>(
+        '/api/audit-events',
+        { method: 'GET' },
+        () => {
+          requireLocalAdmin();
+          const list = [...loadLocalStore().auditEvents].sort(
+            (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
+          );
+          return { auditEvents: list };
+        },
+      );
+      return data.auditEvents;
+    },
+  },
+
+  reports: {
+    async getSummary(period: '8w' | 'all'): Promise<ReportSummary> {
+      const data = await requestWithFallback<{ report: ReportSummary }>(
+        `/api/reports?period=${period}`,
+        { method: 'GET' },
+        () => {
+          requireLocalSession();
+          return { report: computeLocalReport(loadLocalStore(), period) };
+        },
+      );
+      return data.report;
+    },
+  },
+};

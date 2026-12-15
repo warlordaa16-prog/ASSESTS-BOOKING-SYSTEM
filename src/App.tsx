@@ -1,0 +1,656 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  BarChart3,
+  Bell,
+  Boxes,
+  CalendarClock,
+  Check,
+  ChevronDown,
+  ClipboardList,
+  HelpCircle,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Plus,
+  Settings,
+  ShieldCheck,
+  Users,
+  X,
+} from 'lucide-react';
+import { Assets } from './components/Assets';
+import { formatRelativeDate } from './components/AssetIcons';
+import { AuthScreen } from './components/AuthScreen';
+import { BookingModal } from './components/BookingModal';
+import { Bookings } from './components/Bookings';
+import { Overview } from './components/Overview';
+import { Reports } from './components/Reports';
+import { AuditLogPage, UsersPage } from './components/UsersAndAudit';
+import { HelpPage, SettingsPage } from './components/WorkspacePanels';
+import { api, ApiError } from './services/mockApi';
+import type {
+  AppNotification,
+  Asset,
+  AssetStatus,
+  AuditEvent,
+  AuthSession,
+  Booking,
+  BookingStatus,
+  CreateAssetPayload,
+  CreateBookingPayload,
+  InviteUserPayload,
+  User,
+  UserRole,
+  UserStatus,
+} from './types';
+
+type NavTab =
+  | 'overview'
+  | 'bookings'
+  | 'assets'
+  | 'reports'
+  | 'users'
+  | 'audit'
+  | 'settings'
+  | 'help';
+
+interface ToastItem {
+  id: string;
+  message: string;
+  tone: 'success' | 'error';
+}
+
+const TAB_LABELS: Record<NavTab, string> = {
+  overview: 'Overview',
+  bookings: 'Bookings',
+  assets: 'Asset Library',
+  reports: 'Operational Insights',
+  users: 'People & access',
+  audit: 'Audit log',
+  settings: 'Settings',
+  help: 'Help centre',
+};
+
+export default function App() {
+  const [session, setSession] = useState<AuthSession | null>(() => api.auth.getSession());
+  const [activeTab, setActiveTab] = useState<NavTab>('overview');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  const [assets, setAssets] = useState<Asset[]>([]);
+  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [users, setUsers] = useState<User[]>([]);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
+  const [loadingWorkspace, setLoadingWorkspace] = useState(false);
+
+  // Filters passed via dashboard quick links
+  const [bookingStatusPreset, setBookingStatusPreset] = useState<string>('all');
+  const [bookingDatePreset, setBookingDatePreset] = useState<'all' | 'month' | 'overdue'>('all');
+
+  // Modals & Popovers
+  const [bookingModalAssetId, setBookingModalAssetId] = useState<string | undefined>(undefined);
+  const [showBookingModal, setShowBookingModal] = useState(false);
+  const [showNotifPopover, setShowNotifPopover] = useState(false);
+  const [showProfileMenu, setShowProfileMenu] = useState(false);
+
+  // Toasts
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  const pushToast = useCallback((message: string, tone: 'success' | 'error' = 'success') => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev, { id, message, tone }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4200);
+  }, []);
+
+  const loadWorkspaceData = useCallback(
+    async (activeUser: User) => {
+      setLoadingWorkspace(true);
+      try {
+        const [assetsList, bookingsList, usersList, notifList, auditList] = await Promise.all([
+          api.assets.list(),
+          api.bookings.list(),
+          api.users.list(),
+          api.notifications.list(),
+          activeUser.role === 'admin' ? api.auditEvents.list() : Promise.resolve([]),
+        ]);
+        setAssets(assetsList);
+        setBookings(bookingsList);
+        setUsers(usersList);
+        setNotifications(notifList);
+        setAuditEvents(auditList);
+      } catch (err) {
+        pushToast(
+          err instanceof ApiError ? err.message : 'Unable to refresh workspace data.',
+          'error',
+        );
+      } finally {
+        setLoadingWorkspace(false);
+      }
+    },
+    [pushToast],
+  );
+
+  useEffect(() => {
+    if (session) {
+      void loadWorkspaceData(session.user);
+    }
+  }, [session, loadWorkspaceData]);
+
+  const handleSignOut = async () => {
+    setShowProfileMenu(false);
+    setShowNotifPopover(false);
+    await api.auth.logout();
+    setSession(null);
+    setActiveTab('overview');
+  };
+
+  const navigateTo = (
+    tab: NavTab,
+    filterPreset?: 'pending' | 'overdue',
+  ) => {
+    if (tab === 'bookings') {
+      if (filterPreset === 'pending') {
+        setBookingStatusPreset('Pending approval');
+        setBookingDatePreset('all');
+      } else if (filterPreset === 'overdue') {
+        setBookingStatusPreset('all');
+        setBookingDatePreset('overdue');
+      } else {
+        setBookingStatusPreset('all');
+        setBookingDatePreset('all');
+      }
+    }
+    setActiveTab(tab);
+    setMobileNavOpen(false);
+    setShowNotifPopover(false);
+    setShowProfileMenu(false);
+  };
+
+  const handleCreateBooking = async (payload: CreateBookingPayload) => {
+    const created = await api.bookings.create(payload);
+    pushToast(`Booking ${created.id} submitted for approval.`);
+    if (session) await loadWorkspaceData(session.user);
+  };
+
+  const handleUpdateBookingStatus = async (id: string, status: BookingStatus) => {
+    try {
+      await api.bookings.updateStatus(id, status);
+      pushToast(`Booking ${id} marked ${status}.`);
+      if (session) await loadWorkspaceData(session.user);
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : 'Action failed.', 'error');
+    }
+  };
+
+  const handleCreateAsset = async (payload: CreateAssetPayload) => {
+    const created = await api.assets.create(payload);
+    pushToast(`Added ${created.name} (${created.tag}) to inventory.`);
+    if (session) await loadWorkspaceData(session.user);
+  };
+
+  const handleUpdateAsset = async (id: string, patch: { status: AssetStatus }) => {
+    try {
+      const updated = await api.assets.update(id, patch);
+      pushToast(`${updated.name} status updated to ${updated.status}.`);
+      if (session) await loadWorkspaceData(session.user);
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : 'Unable to update asset.', 'error');
+    }
+  };
+
+  const handleInviteUser = async (payload: InviteUserPayload) => {
+    const invited = await api.users.invite(payload);
+    pushToast(`Invited ${invited.name} to AssetFlow.`);
+    if (session) await loadWorkspaceData(session.user);
+  };
+
+  const handleUpdateUser = async (
+    id: string,
+    patch: Partial<{ role: UserRole; status: UserStatus }>,
+  ) => {
+    try {
+      const updated = await api.users.update(id, patch);
+      pushToast(`Updated access for ${updated.name}.`);
+      if (session) await loadWorkspaceData(session.user);
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : 'Unable to update member.', 'error');
+    }
+  };
+
+  const handleMarkNotificationRead = async (id: string) => {
+    try {
+      await api.notifications.markRead(id);
+      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : 'Failed to update notification.', 'error');
+    }
+  };
+
+  const handleMarkAllNotificationsRead = async () => {
+    try {
+      await api.notifications.markAllRead();
+      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+      pushToast('All notifications marked read.');
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : 'Failed to mark notifications.', 'error');
+    }
+  };
+
+  if (!session) {
+    return (
+      <AuthScreen
+        onAuthenticated={(newSession) => {
+          setSession(newSession);
+          pushToast(`Signed in as ${newSession.user.name}.`);
+        }}
+      />
+    );
+  }
+
+  const currentUser = session.user;
+  const pendingCount = bookings.filter((b) => b.status === 'Pending approval').length;
+  const unreadNotifCount = notifications.filter((n) => !n.read).length;
+
+  return (
+    <div className="af-shell">
+      <div
+        className={`af-drawer-backdrop ${mobileNavOpen ? 'open' : ''}`}
+        onClick={() => setMobileNavOpen(false)}
+      />
+
+      <aside className={`af-sidebar ${mobileNavOpen ? 'open' : ''}`} aria-label="Primary navigation">
+        <div>
+          <div className="af-brand">
+            <div className="af-brand-mark">
+              <ShieldCheck size={20} />
+            </div>
+            <div>
+              <div className="af-brand-name">AssetFlow</div>
+              <div className="af-brand-sub">Operations Ledger</div>
+            </div>
+          </div>
+
+          <div className="af-nav-group">
+            <div className="af-nav-label">Workspace</div>
+            <nav className="af-nav-list">
+              <button
+                type="button"
+                className={`af-nav-item ${activeTab === 'overview' ? 'active' : ''}`}
+                onClick={() => navigateTo('overview')}
+              >
+                <span className="af-nav-item-left">
+                  <LayoutDashboard size={17} />
+                  <span>Overview</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className={`af-nav-item ${activeTab === 'bookings' ? 'active' : ''}`}
+                onClick={() => navigateTo('bookings')}
+              >
+                <span className="af-nav-item-left">
+                  <CalendarClock size={17} />
+                  <span>Bookings</span>
+                </span>
+                {pendingCount > 0 && <span className="af-nav-badge">{pendingCount}</span>}
+              </button>
+
+              <button
+                type="button"
+                className={`af-nav-item ${activeTab === 'assets' ? 'active' : ''}`}
+                onClick={() => navigateTo('assets')}
+              >
+                <span className="af-nav-item-left">
+                  <Boxes size={17} />
+                  <span>Asset Library</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className={`af-nav-item ${activeTab === 'reports' ? 'active' : ''}`}
+                onClick={() => navigateTo('reports')}
+              >
+                <span className="af-nav-item-left">
+                  <BarChart3 size={17} />
+                  <span>Operational Insights</span>
+                </span>
+              </button>
+            </nav>
+          </div>
+
+          <div className="af-nav-group">
+            <div className="af-nav-label">Manage</div>
+            <nav className="af-nav-list">
+              <button
+                type="button"
+                className={`af-nav-item ${activeTab === 'users' ? 'active' : ''}`}
+                onClick={() => navigateTo('users')}
+              >
+                <span className="af-nav-item-left">
+                  <Users size={17} />
+                  <span>People & access</span>
+                </span>
+              </button>
+
+              {currentUser.role === 'admin' && (
+                <button
+                  type="button"
+                  className={`af-nav-item ${activeTab === 'audit' ? 'active' : ''}`}
+                  onClick={() => navigateTo('audit')}
+                >
+                  <span className="af-nav-item-left">
+                    <ClipboardList size={17} />
+                    <span>Audit log</span>
+                  </span>
+                </button>
+              )}
+            </nav>
+          </div>
+        </div>
+
+        <div className="af-sidebar-footer">
+          <button
+            type="button"
+            className={`af-nav-item ${activeTab === 'settings' ? 'active' : ''}`}
+            onClick={() => navigateTo('settings')}
+          >
+            <span className="af-nav-item-left">
+              <Settings size={17} />
+              <span>Settings</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`af-nav-item ${activeTab === 'help' ? 'active' : ''}`}
+            onClick={() => navigateTo('help')}
+          >
+            <span className="af-nav-item-left">
+              <HelpCircle size={17} />
+              <span>Help centre</span>
+            </span>
+          </button>
+        </div>
+      </aside>
+
+      <div className="af-main">
+        <header className="af-topbar">
+          <div className="af-topbar-left">
+            <button
+              type="button"
+              className="af-mobile-menu-btn"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="Open navigation menu"
+            >
+              <Menu size={18} />
+            </button>
+
+            <div className="af-breadcrumb">
+              <span>AssetFlow</span>
+              <span aria-hidden="true">/</span>
+              <strong>{TAB_LABELS[activeTab]}</strong>
+            </div>
+          </div>
+
+          <div className="af-topbar-right">
+            <button
+              type="button"
+              className="af-btn af-btn-teal af-btn-sm"
+              onClick={() => {
+                setBookingModalAssetId(undefined);
+                setShowBookingModal(true);
+              }}
+            >
+              <Plus size={15} />
+              <span>New booking</span>
+            </button>
+
+            <div className="af-popover-anchor">
+              <button
+                type="button"
+                className="af-icon-btn"
+                aria-label="Notifications"
+                onClick={() => {
+                  setShowNotifPopover((prev) => !prev);
+                  setShowProfileMenu(false);
+                }}
+              >
+                <Bell size={17} />
+                {unreadNotifCount > 0 && (
+                  <span className="af-notif-count">{unreadNotifCount}</span>
+                )}
+              </button>
+
+              {showNotifPopover && (
+                <div className="af-popover" role="region" aria-label="Notifications">
+                  <div className="af-popover-header">
+                    <span className="af-popover-title">Notifications</span>
+                    {unreadNotifCount > 0 && (
+                      <button
+                        type="button"
+                        className="af-btn af-btn-ghost af-btn-sm"
+                        onClick={handleMarkAllNotificationsRead}
+                      >
+                        <Check size={14} />
+                        <span>Mark all read</span>
+                      </button>
+                    )}
+                  </div>
+                  <div className="af-popover-body">
+                    {notifications.length === 0 ? (
+                      <div className="af-empty" style={{ padding: 24 }}>
+                        No notifications yet.
+                      </div>
+                    ) : (
+                      notifications.map((item) => (
+                        <div
+                          key={item.id}
+                          className={`af-notif-item ${item.read ? '' : 'unread'}`}
+                        >
+                          <div
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              gap: 8,
+                            }}
+                          >
+                            <strong style={{ fontSize: '0.84rem' }}>{item.title}</strong>
+                            <span className="af-cell-sub tabular-nums" style={{ marginTop: 0 }}>
+                              {formatRelativeDate(item.createdAt)}
+                            </span>
+                          </div>
+                          <div className="af-cell-sub" style={{ marginTop: 0 }}>
+                            {item.message}
+                          </div>
+                          {!item.read && (
+                            <div>
+                              <button
+                                type="button"
+                                className="af-btn af-btn-secondary af-btn-sm"
+                                style={{ height: 26, fontSize: '0.75rem' }}
+                                onClick={() => handleMarkNotificationRead(item.id)}
+                              >
+                                Mark as read
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="af-popover-anchor">
+              <button
+                type="button"
+                className="af-profile-btn"
+                onClick={() => {
+                  setShowProfileMenu((prev) => !prev);
+                  setShowNotifPopover(false);
+                }}
+              >
+                <span className="af-avatar">{currentUser.avatarInitials}</span>
+                <span className="af-profile-meta">
+                  <span className="af-profile-name">{currentUser.name}</span>
+                  <span className="af-profile-role" style={{ textTransform: 'capitalize' }}>
+                    {currentUser.role}
+                  </span>
+                </span>
+                <ChevronDown size={15} />
+              </button>
+
+              {showProfileMenu && (
+                <div className="af-popover af-popover-sm">
+                  <div className="af-popover-header">
+                    <div>
+                      <div className="af-popover-title">{currentUser.name}</div>
+                      <div className="af-cell-sub">{currentUser.email}</div>
+                    </div>
+                  </div>
+                  <div className="af-menu-list">
+                    <button
+                      type="button"
+                      className="af-menu-item"
+                      onClick={() => navigateTo('settings')}
+                    >
+                      <Settings size={15} />
+                      <span>Account settings</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="af-menu-item"
+                      onClick={() => navigateTo('help')}
+                    >
+                      <HelpCircle size={15} />
+                      <span>Help centre</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="af-menu-item danger"
+                      onClick={handleSignOut}
+                    >
+                      <LogOut size={15} />
+                      <span>Sign out</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        <main className="af-content">
+          {loadingWorkspace && assets.length === 0 ? (
+            <div className="af-card af-card-body">Loading AssetFlow workspace...</div>
+          ) : (
+            <>
+              {activeTab === 'overview' && (
+                <Overview
+                  currentUser={currentUser}
+                  assets={assets}
+                  bookings={bookings}
+                  notifications={notifications}
+                  onNavigate={(tab, preset) => navigateTo(tab, preset)}
+                  onNewBooking={() => {
+                    setBookingModalAssetId(undefined);
+                    setShowBookingModal(true);
+                  }}
+                  onMarkNotificationRead={handleMarkNotificationRead}
+                />
+              )}
+
+              {activeTab === 'bookings' && (
+                <Bookings
+                  bookings={bookings}
+                  currentUser={currentUser}
+                  initialStatusFilter={bookingStatusPreset}
+                  initialDateFilter={bookingDatePreset}
+                  onOpenNewBooking={() => {
+                    setBookingModalAssetId(undefined);
+                    setShowBookingModal(true);
+                  }}
+                  onUpdateStatus={handleUpdateBookingStatus}
+                />
+              )}
+
+              {activeTab === 'assets' && (
+                <Assets
+                  assets={assets}
+                  bookings={bookings}
+                  currentUser={currentUser}
+                  onCreateAsset={handleCreateAsset}
+                  onUpdateAsset={handleUpdateAsset}
+                  onBookAsset={(assetId) => {
+                    setBookingModalAssetId(assetId);
+                    setShowBookingModal(true);
+                  }}
+                />
+              )}
+
+              {activeTab === 'reports' && <Reports bookings={bookings} />}
+
+              {activeTab === 'users' && (
+                <UsersPage
+                  users={users}
+                  currentUser={currentUser}
+                  onInviteUser={handleInviteUser}
+                  onUpdateUser={handleUpdateUser}
+                />
+              )}
+
+              {activeTab === 'audit' && currentUser.role === 'admin' && (
+                <AuditLogPage events={auditEvents} />
+              )}
+
+              {activeTab === 'settings' && (
+                <SettingsPage currentUser={currentUser} mode={session.mode} />
+              )}
+
+              {activeTab === 'help' && <HelpPage onNavigate={(tab) => navigateTo(tab)} />}
+            </>
+          )}
+        </main>
+      </div>
+
+      {showBookingModal && (
+        <BookingModal
+          assets={assets}
+          initialAssetId={bookingModalAssetId}
+          onClose={() => setShowBookingModal(false)}
+          onCreate={handleCreateBooking}
+        />
+      )}
+
+      {toasts.length > 0 && (
+        <div className="af-toast-stack" aria-live="polite">
+          {toasts.map((toast) => (
+            <div key={toast.id} className={`af-toast ${toast.tone}`}>
+              <span>{toast.message}</span>
+              <button
+                type="button"
+                onClick={() => setToasts((prev) => prev.filter((t) => t.id !== toast.id))}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: '#cbd5e1',
+                  cursor: 'pointer',
+                  padding: 2,
+                  display: 'inline-flex',
+                }}
+                aria-label="Dismiss notification"
+              >
+                <X size={15} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

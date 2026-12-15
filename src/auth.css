@@ -1,0 +1,178 @@
+.af-auth-page {
+  min-height: 100vh;
+  background:
+    radial-gradient(circle at 12% 14%, rgba(25, 182, 155, 0.14), transparent 36%),
+    radial-gradient(circle at 88% 82%, rgba(243, 163, 59, 0.12), transparent 34%),
+    var(--navy);
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  color: #ffffff;
+}
+
+.af-auth-hero {
+  padding: 48px 56px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 32px;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.af-auth-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.af-auth-headline {
+  font-family: var(--font-display);
+  font-size: clamp(2rem, 3.4vw, 3rem);
+  font-weight: 700;
+  line-height: 1.1;
+  color: #ffffff;
+  max-width: 16ch;
+  text-wrap: balance;
+}
+
+.af-auth-lead {
+  margin: 16px 0 0;
+  color: #cbd5e1;
+  font-size: 1rem;
+  max-width: 48ch;
+  line-height: 1.6;
+}
+
+.af-auth-highlights {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.af-auth-stat {
+  padding: 16px;
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.af-auth-stat-val {
+  font-family: var(--font-display);
+  font-size: 1.375rem;
+  font-weight: 700;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.af-auth-stat-lbl {
+  font-size: 0.78rem;
+  color: #94a3b8;
+  margin-top: 4px;
+}
+
+.af-auth-panel-wrap {
+  background: var(--canvas);
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 24px;
+}
+
+.af-auth-card {
+  width: 100%;
+  max-width: 450px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: 28px;
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.af-auth-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  padding: 4px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  gap: 4px;
+}
+
+.af-auth-tab {
+  height: 36px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.af-auth-tab.active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-sm);
+}
+
+.af-auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.af-auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--ink-muted);
+  font-size: 0.78rem;
+}
+
+.af-auth-divider::before,
+.af-auth-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+.af-otp-input {
+  text-align: center;
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: 0.35em;
+  height: 52px;
+}
+
+.af-demo-box {
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  font-size: 0.8125rem;
+  color: var(--ink-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+@media (max-width: 960px) {
+  .af-auth-page {
+    grid-template-columns: 1fr;
+  }
+
+  .af-auth-hero {
+    padding: 32px 24px;
+    border-right: none;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .af-auth-highlights {
+    grid-template-columns: 1fr;
+  }
+}

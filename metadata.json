@@ -1,0 +1,6 @@
+{
+  "name": "AssetFlow",
+  "description": "End-to-end Asset Booking & Operations System for managing equipment inventory, reservation approvals, checkouts, returns, operational insights, and workspace access.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

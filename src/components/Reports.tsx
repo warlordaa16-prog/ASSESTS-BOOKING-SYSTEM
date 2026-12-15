@@ -1,0 +1,226 @@
+import { useEffect, useState } from 'react';
+import { Download } from 'lucide-react';
+import { api } from '../services/mockApi';
+import type { Booking, ReportSummary } from '../types';
+
+interface ReportsProps {
+  bookings: Booking[];
+}
+
+export function Reports({ bookings }: ReportsProps) {
+  const [period, setPeriod] = useState<'8w' | 'all'>('8w');
+  const [summary, setSummary] = useState<ReportSummary | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    api.reports
+      .getSummary(period)
+      .then((res) => {
+        if (active) setSummary(res);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [period, bookings]);
+
+  const handleExportReport = () => {
+    if (!summary) return;
+    const payload = {
+      generatedAt: new Date().toISOString(),
+      workspace: 'AssetFlow Kampala Operations',
+      ...summary,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `assetflow-operational-report-${period}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const maxBar = Math.max(1, ...(summary?.weeklyTrend.map((w) => w.count) || [1]));
+  const totalTat = (summary?.under24hCount || 0) + (summary?.over24hCount || 0);
+  const underPct = totalTat > 0 ? Math.round(((summary?.under24hCount || 0) / totalTat) * 100) : 100;
+
+  return (
+    <>
+      <div className="af-page-header">
+        <div>
+          <h1 className="af-page-title">Operational Insights</h1>
+          <p className="af-page-subtitle">
+            Turnaround time, approval throughput, and utilization across departments.
+          </p>
+        </div>
+
+        <div className="af-actions-row">
+          <div className="af-segmented" role="group" aria-label="Report period">
+            <button
+              type="button"
+              className={`af-seg-btn ${period === '8w' ? 'active' : ''}`}
+              onClick={() => setPeriod('8w')}
+            >
+              Last 8 weeks
+            </button>
+            <button
+              type="button"
+              className={`af-seg-btn ${period === 'all' ? 'active' : ''}`}
+              onClick={() => setPeriod('all')}
+            >
+              All time
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className="af-btn af-btn-secondary"
+            onClick={handleExportReport}
+            disabled={!summary}
+          >
+            <Download size={16} />
+            <span>Export report</span>
+          </button>
+        </div>
+      </div>
+
+      {loading && !summary ? (
+        <div className="af-card af-card-body">Loading operational summary...</div>
+      ) : summary ? (
+        <>
+          <section className="af-kpi-grid">
+            <article className="af-kpi-card">
+              <div className="af-kpi-label">Bookings this month</div>
+              <div className="af-kpi-value">{summary.bookingsThisMonth}</div>
+              <div className="af-kpi-foot tabular-nums">
+                {summary.totalBookings} in selected window
+              </div>
+            </article>
+
+            <article className="af-kpi-card">
+              <div className="af-kpi-label">Average TAT</div>
+              <div className="af-kpi-value">{summary.averageTatHours}h</div>
+              <div className="af-kpi-foot">Request to approval decision</div>
+            </article>
+
+            <article className="af-kpi-card">
+              <div className="af-kpi-label">Approval rate</div>
+              <div className="af-kpi-value">{summary.approvalRate}%</div>
+              <div className="af-kpi-foot tabular-nums">
+                {summary.onTimeReturnRate}% on-time returns
+              </div>
+            </article>
+
+            <article className="af-kpi-card">
+              <div className="af-kpi-label">Over-24h TAT</div>
+              <div className="af-kpi-value">{summary.over24hCount}</div>
+              <div className="af-kpi-foot tabular-nums">
+                {summary.under24hCount} decided within 24h
+              </div>
+            </article>
+          </section>
+
+          <section className="af-reports-grid">
+            <article className="af-card">
+              <div className="af-card-header">
+                <div>
+                  <h2 className="af-card-title">Weekly booking volume</h2>
+                  <p className="af-card-subtitle">Requests logged across recent weekly intervals</p>
+                </div>
+              </div>
+              <div className="af-card-body">
+                <div className="af-chart-bars">
+                  {summary.weeklyTrend.map((point) => {
+                    const heightPct = point.count > 0 ? Math.max(12, Math.round((point.count / maxBar) * 100)) : 0;
+                    return (
+                      <div key={point.weekLabel} className="af-bar-col">
+                        <div className="af-bar-val">{point.count}</div>
+                        <div className="af-bar-track">
+                          <div
+                            className="af-bar-fill"
+                            style={{ height: `${heightPct}%` }}
+                            title={`${point.weekLabel}: ${point.count} bookings`}
+                          />
+                        </div>
+                        <div className="af-bar-lbl">{point.weekLabel}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </article>
+
+            <article className="af-card">
+              <div className="af-card-header">
+                <div>
+                  <h2 className="af-card-title">Approval turnaround (SLA 24h)</h2>
+                  <p className="af-card-subtitle">Share of reviewed bookings decided under 24 hours</p>
+                </div>
+              </div>
+              <div className="af-card-body" style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
+                <div className="af-donut-wrap">
+                  <div
+                    className="af-donut"
+                    style={{
+                      background: `conic-gradient(var(--teal) 0% ${underPct}%, var(--orange) ${underPct}% 100%)`,
+                    }}
+                  >
+                    <div className="af-donut-hole">
+                      <strong className="tabular-nums" style={{ fontSize: '1.25rem' }}>
+                        {underPct}%
+                      </strong>
+                      <span className="af-cell-sub">Under 24h</span>
+                    </div>
+                  </div>
+
+                  <div className="af-legend">
+                    <div className="af-legend-item">
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span className="af-legend-swatch" style={{ background: 'var(--teal)' }} />
+                        <span>Within 24 hours</span>
+                      </span>
+                      <strong className="tabular-nums">{summary.under24hCount}</strong>
+                    </div>
+                    <div className="af-legend-item">
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span className="af-legend-swatch" style={{ background: 'var(--orange)' }} />
+                        <span>Over 24 hours</span>
+                      </span>
+                      <strong className="tabular-nums">{summary.over24hCount}</strong>
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="af-label" style={{ marginBottom: 8 }}>
+                    Top departments
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {summary.byDepartment.slice(0, 4).map((row) => (
+                      <div key={row.department} className="af-asset-meta-row">
+                        <span style={{ fontSize: '0.84rem', color: 'var(--ink-secondary)' }}>
+                          {row.department}
+                        </span>
+                        <strong className="tabular-nums" style={{ fontSize: '0.84rem' }}>
+                          {row.count}
+                        </strong>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </article>
+          </section>
+        </>
+      ) : null}
+    </>
+  );
+}

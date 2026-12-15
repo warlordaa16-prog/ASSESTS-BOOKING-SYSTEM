@@ -1,0 +1,172 @@
+export type UserRole = 'admin' | 'user';
+
+export type UserStatus = 'Active' | 'Pending' | 'Inactive';
+
+export interface User {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  department: string;
+  status: UserStatus;
+  avatarInitials: string;
+  createdAt: string;
+}
+
+export type AssetStatus = 'Available' | 'Reserved' | 'In use' | 'Maintenance';
+
+export type AssetCondition = 'Excellent' | 'Good' | 'Fair';
+
+export type AssetIcon =
+  | 'laptop'
+  | 'camera'
+  | 'projector'
+  | 'audio'
+  | 'kit'
+  | 'tablet'
+  | 'drone'
+  | 'monitor';
+
+export interface Asset {
+  id: string;
+  name: string;
+  category: string;
+  tag: string;
+  location: string;
+  condition: AssetCondition;
+  icon: AssetIcon;
+  status: AssetStatus;
+  serialNumber?: string;
+  notes?: string;
+  createdAt: string;
+}
+
+export type BookingStatus =
+  | 'Pending approval'
+  | 'Approved'
+  | 'Issued'
+  | 'Returned'
+  | 'Rejected';
+
+export interface Booking {
+  id: string;
+  assetId: string;
+  assetName: string;
+  assetTag: string;
+  requesterId: string;
+  requesterName: string;
+  requesterEmail: string;
+  department: string;
+  start: string;
+  end: string;
+  purpose: string;
+  status: BookingStatus;
+  notes?: string;
+  createdAt: string;
+  approvedAt?: string;
+  issuedAt?: string;
+  returnedAt?: string;
+  rejectedAt?: string;
+  decisionBy?: string;
+}
+
+export interface AppNotification {
+  id: string;
+  userId?: string;
+  title: string;
+  message: string;
+  type: 'booking' | 'approval' | 'return' | 'system';
+  read: boolean;
+  createdAt: string;
+  relatedBookingId?: string;
+}
+
+export type AuditAction =
+  | 'user.login'
+  | 'user.registered'
+  | 'user.activated'
+  | 'user.invited'
+  | 'user.updated'
+  | 'asset.created'
+  | 'asset.updated'
+  | 'booking.created'
+  | 'booking.status_changed';
+
+export interface AuditEvent {
+  id: string;
+  action: AuditAction;
+  actorId: string;
+  actorName: string;
+  actorEmail: string;
+  targetType: 'user' | 'asset' | 'booking' | 'session';
+  targetId: string;
+  details: string;
+  createdAt: string;
+}
+
+export interface WeeklyBookingPoint {
+  weekLabel: string;
+  count: number;
+  returnedOnTime: number;
+}
+
+export interface ReportSummary {
+  period: '8w' | 'all';
+  bookingsThisMonth: number;
+  totalBookings: number;
+  averageTatHours: number;
+  approvalRate: number;
+  under24hCount: number;
+  over24hCount: number;
+  onTimeReturnRate: number;
+  weeklyTrend: WeeklyBookingPoint[];
+  byDepartment: Array<{ department: string; count: number }>;
+  byCategory: Array<{ category: string; count: number }>;
+}
+
+export interface AuthSession {
+  token: string;
+  user: User;
+  expiresAt: string;
+  mode: 'api' | 'local';
+}
+
+export interface RegisterPayload {
+  name: string;
+  department: string;
+  email: string;
+  password: string;
+}
+
+export interface RegisterResponse {
+  message: string;
+  email: string;
+  devOtp?: string;
+}
+
+export interface CreateBookingPayload {
+  assetId: string;
+  start: string;
+  end: string;
+  purpose: string;
+  notes?: string;
+}
+
+export interface CreateAssetPayload {
+  name: string;
+  category: string;
+  tag: string;
+  location: string;
+  condition: AssetCondition;
+  icon: AssetIcon;
+  status: AssetStatus;
+  serialNumber?: string;
+  notes?: string;
+}
+
+export interface InviteUserPayload {
+  name: string;
+  email: string;
+  role: UserRole;
+  department: string;
+}
