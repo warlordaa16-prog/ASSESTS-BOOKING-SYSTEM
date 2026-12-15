@@ -49,6 +49,10 @@ export function SettingsPage({
               <strong>{portal === 'admin' ? 'Admin Portal' : 'User Portal'}</strong>
             </div>
             <div className="af-attention-card">
+              <span>Contact phone</span>
+              <strong className="tabular-nums">{currentUser.phone || 'Not provided'}</strong>
+            </div>
+            <div className="af-attention-card">
               <span>Department</span>
               <strong>{currentUser.department}</strong>
             </div>

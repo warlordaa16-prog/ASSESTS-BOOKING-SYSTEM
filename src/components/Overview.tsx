@@ -9,7 +9,12 @@ import {
   Plus,
 } from 'lucide-react';
 import type { AppNotification, Asset, Booking, PortalType, User } from '../types';
-import { bookingBadgeClass, formatRelativeDate, isBookingOverdue } from './AssetIcons';
+import {
+  bookingBadgeClass,
+  formatBookingWindow,
+  formatRelativeDate,
+  isBookingOverdue,
+} from './AssetIcons';
 
 interface OverviewProps {
   currentUser: User;
@@ -212,9 +217,7 @@ export function Overview({
                     </div>
                     <div className="af-cell-sub">
                       {booking.requesterName} ({booking.department}) ·{' '}
-                      <span className="tabular-nums">
-                        {booking.start} to {booking.end}
-                      </span>
+                      <span className="tabular-nums">{formatBookingWindow(booking)}</span>
                     </div>
                   </div>
                   <span className={`af-badge ${bookingBadgeClass(booking.status)}`}>

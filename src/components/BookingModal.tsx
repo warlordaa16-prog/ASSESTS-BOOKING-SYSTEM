@@ -1,10 +1,16 @@
 import { useState, type FormEvent } from 'react';
-import { CalendarPlus, X } from 'lucide-react';
-import type { Asset, CreateBookingPayload } from '../types';
+import { AlertTriangle, CalendarPlus, CheckCircle2, Clock, X } from 'lucide-react';
+import type { Asset, Booking, CreateBookingPayload } from '../types';
 import { ApiError } from '../services/mockApi';
+import {
+  bookingWindowsOverlap,
+  formatBookingDuration,
+  toDateTimeMs,
+} from './AssetIcons';
 
 interface BookingModalProps {
   assets: Asset[];
+  bookings: Booking[];
   initialAssetId?: string;
   onClose: () => void;
   onCreate: (payload: CreateBookingPayload) => Promise<void>;
@@ -12,13 +18,13 @@ interface BookingModalProps {
 
 export function BookingModal({
   assets,
+  bookings,
   initialAssetId,
   onClose,
   onCreate,
 }: BookingModalProps) {
   const bookableAssets = assets.filter((a) => a.status !== 'Maintenance');
   const today = new Date().toISOString().slice(0, 10);
-  const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
 
   const [assetId, setAssetId] = useState(
     initialAssetId && bookableAssets.some((a) => a.id === initialAssetId)
@@ -26,11 +32,54 @@ export function BookingModal({
       : bookableAssets[0]?.id || '',
   );
   const [start, setStart] = useState(today);
-  const [end, setEnd] = useState(tomorrow);
+  const [startTime, setStartTime] = useState('08:00');
+  const [end, setEnd] = useState(today);
+  const [endTime, setEndTime] = useState('17:00');
   const [purpose, setPurpose] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const validWindow =
+    Boolean(start && end && startTime && endTime) &&
+    toDateTimeMs(end, endTime, '17:00') > toDateTimeMs(start, startTime, '08:00');
+
+  const durationLabel = validWindow ? formatBookingDuration(start, startTime, end, endTime) : 'Invalid range';
+
+  const activeAssetBookings = bookings.filter(
+    (b) =>
+      b.assetId === assetId &&
+      (b.status === 'Pending approval' || b.status === 'Approved' || b.status === 'Issued'),
+  );
+
+  const confirmedConflict = validWindow
+    ? activeAssetBookings.find(
+        (b) =>
+          (b.status === 'Approved' || b.status === 'Issued') &&
+          bookingWindowsOverlap(start, startTime, end, endTime, b.start, b.startTime, b.end, b.endTime),
+      )
+    : undefined;
+
+  const pendingOverlap = validWindow
+    ? activeAssetBookings.find(
+        (b) =>
+          b.status === 'Pending approval' &&
+          bookingWindowsOverlap(start, startTime, end, endTime, b.start, b.startTime, b.end, b.endTime),
+      )
+    : undefined;
+
+  const applyTimePreset = (sTime: string, eTime: string, nextEndOffsetDays = 0) => {
+    const baseDate = start || today;
+    if (nextEndOffsetDays === 0) {
+      setEnd(baseDate);
+    } else {
+      const next = new Date(`${baseDate}T00:00:00Z`);
+      next.setUTCDate(next.getUTCDate() + nextEndOffsetDays);
+      setEnd(next.toISOString().slice(0, 10));
+    }
+    setStartTime(sTime);
+    setEndTime(eTime);
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -40,8 +89,14 @@ export function BookingModal({
       setError('Please choose an available asset.');
       return;
     }
-    if (!start || !end || end < start) {
-      setError('Return date must be on or after the start date.');
+    if (!validWindow) {
+      setError('Return date and time must be strictly after the start date and time.');
+      return;
+    }
+    if (confirmedConflict) {
+      setError(
+        `Requested time overlaps ${confirmedConflict.id} (${confirmedConflict.start} ${confirmedConflict.startTime || '08:00'}–${confirmedConflict.endTime || '17:00'}). Choose another time slot.`,
+      );
       return;
     }
     if (purpose.trim().length < 3) {
@@ -54,7 +109,9 @@ export function BookingModal({
       await onCreate({
         assetId,
         start,
+        startTime,
         end,
+        endTime,
         purpose: purpose.trim(),
         notes: notes.trim() || undefined,
       });
@@ -72,10 +129,10 @@ export function BookingModal({
         <div className="af-modal-header">
           <div>
             <h2 id="new-booking-title" className="af-card-title">
-              New asset booking
+              New asset requisition
             </h2>
             <p className="af-card-subtitle">
-              Overlap dates against active bookings are blocked automatically
+              Date & time-slot conflicts against active custody windows are checked live
             </p>
           </div>
           <button
@@ -119,21 +176,68 @@ export function BookingModal({
               </select>
             </div>
 
+            <div className="af-field">
+              <span className="af-label">Shift / time preset</span>
+              <div className="af-preset-row">
+                <button
+                  type="button"
+                  className="af-btn af-btn-secondary af-btn-sm"
+                  onClick={() => applyTimePreset('08:00', '13:00', 0)}
+                >
+                  Morning (08:00–13:00)
+                </button>
+                <button
+                  type="button"
+                  className="af-btn af-btn-secondary af-btn-sm"
+                  onClick={() => applyTimePreset('13:00', '18:00', 0)}
+                >
+                  Afternoon (13:00–18:00)
+                </button>
+                <button
+                  type="button"
+                  className="af-btn af-btn-secondary af-btn-sm"
+                  onClick={() => applyTimePreset('08:00', '17:00', 0)}
+                >
+                  Full day (08:00–17:00)
+                </button>
+              </div>
+            </div>
+
             <div className="af-field-row">
               <div className="af-field">
                 <label className="af-label" htmlFor="bk-start">
-                  Start date
+                  Pickup date
                 </label>
                 <input
                   id="bk-start"
                   type="date"
                   className="af-input tabular-nums"
                   value={start}
-                  onChange={(e) => setStart(e.target.value)}
+                  onChange={(e) => {
+                    const nextStart = e.target.value;
+                    setStart(nextStart);
+                    if (end < nextStart) setEnd(nextStart);
+                  }}
                   required
                 />
               </div>
 
+              <div className="af-field">
+                <label className="af-label" htmlFor="bk-start-time">
+                  Pickup time
+                </label>
+                <input
+                  id="bk-start-time"
+                  type="time"
+                  className="af-input tabular-nums"
+                  value={startTime}
+                  onChange={(e) => setStartTime(e.target.value)}
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="af-field-row">
               <div className="af-field">
                 <label className="af-label" htmlFor="bk-end">
                   Return date
@@ -148,6 +252,53 @@ export function BookingModal({
                   required
                 />
               </div>
+
+              <div className="af-field">
+                <label className="af-label" htmlFor="bk-end-time">
+                  Return time
+                </label>
+                <input
+                  id="bk-end-time"
+                  type="time"
+                  className="af-input tabular-nums"
+                  value={endTime}
+                  onChange={(e) => setEndTime(e.target.value)}
+                  required
+                />
+              </div>
+            </div>
+
+            <div
+              className={`af-alert ${
+                !validWindow || confirmedConflict
+                  ? 'af-alert-error'
+                  : pendingOverlap
+                    ? 'af-alert-warn'
+                    : 'af-alert-info'
+              }`}
+            >
+              {confirmedConflict || !validWindow ? (
+                <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+              ) : pendingOverlap ? (
+                <Clock size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+              ) : (
+                <CheckCircle2 size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+              )}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <strong>
+                  <Clock size={12} style={{ display: 'inline', marginRight: 4, verticalAlign: '-1px' }} />
+                  Duration: <span className="tabular-nums">{durationLabel}</span>
+                </strong>
+                <span style={{ fontSize: '0.8rem' }}>
+                  {!validWindow
+                    ? 'Return date & time must be later than pickup date & time.'
+                    : confirmedConflict
+                      ? `Conflicts with ${confirmedConflict.id} (${confirmedConflict.start} ${confirmedConflict.startTime || '08:00'} to ${confirmedConflict.end} ${confirmedConflict.endTime || '17:00'}, ${confirmedConflict.status}).`
+                      : pendingOverlap
+                        ? `Heads up: competes with pending request ${pendingOverlap.id} (${pendingOverlap.startTime || '08:00'}–${pendingOverlap.endTime || '17:00'}). Admin will review priority.`
+                        : 'Selected time slot is clear with no active conflicts.'}
+                </span>
+              </div>
             </div>
 
             <div className="af-field">
@@ -159,7 +310,7 @@ export function BookingModal({
                 className="af-textarea"
                 value={purpose}
                 onChange={(e) => setPurpose(e.target.value)}
-                placeholder="e.g. Field baseline survey in Mbale district"
+                placeholder="e.g. Maternal ward round documentation or outreach clinic diagnostics"
                 required
               />
             </div>
@@ -174,19 +325,19 @@ export function BookingModal({
                 className="af-input"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Accessory requests or pickup window"
+                placeholder="Accessory requests or pickup instructions"
               />
             </div>
           </div>
 
           <div className="af-modal-footer">
-            <button type="button" className="af-btn af-btn-secondary" onClick={onClose}>
+            <button type="button" className="af-btn af-btn-secondary af-btn-touch" onClick={onClose}>
               Cancel
             </button>
             <button
               type="submit"
-              className="af-btn af-btn-teal"
-              disabled={submitting || bookableAssets.length === 0}
+              className="af-btn af-btn-teal af-btn-touch"
+              disabled={submitting || bookableAssets.length === 0 || !validWindow || Boolean(confirmedConflict)}
             >
               <CalendarPlus size={16} />
               <span>{submitting ? 'Submitting...' : 'Submit request'}</span>

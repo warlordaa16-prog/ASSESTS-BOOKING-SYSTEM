@@ -19,9 +19,9 @@ import type {
 } from '../types';
 
 const API_BASE = (import.meta.env.VITE_API_URL ?? '').trim().replace(/\/+$/, '');
-const STORAGE_KEY = 'assetflow_preview_store_v1';
+const STORAGE_KEY = 'assetflow_preview_store_v2';
 const DEV_OTP_CODE = '482910';
-const ACTIVE_BOOKING_STATUSES: BookingStatus[] = ['Pending approval', 'Approved', 'Issued'];
+const CONFIRMED_BOOKING_STATUSES: BookingStatus[] = ['Approved', 'Issued'];
 
 let memorySession: AuthSession | null = null;
 
@@ -75,8 +75,42 @@ function stripPassword(user: LocalUserRecord): User {
   return rest;
 }
 
-function datesOverlap(aStart: string, aEnd: string, bStart: string, bEnd: string): boolean {
-  return aStart <= bEnd && bStart <= aEnd;
+function isValidTimeStr(value: string): boolean {
+  if (!/^\d{2}:\d{2}$/.test(value)) return false;
+  const [hh, mm] = value.split(':').map(Number);
+  return hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59;
+}
+
+function normalizePhone(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.trim().replace(/\s+/g, ' ');
+}
+
+function isValidPhone(value: string): boolean {
+  const digits = value.replace(/\D/g, '');
+  return /^[\d+\s()-]{7,24}$/.test(value) && digits.length >= 7 && digits.length <= 15;
+}
+
+function toWindowMs(dateStr: string, timeStr: string | undefined, fallbackTime: string): number {
+  const safeTime = timeStr && isValidTimeStr(timeStr) ? timeStr : fallbackTime;
+  return Date.parse(`${dateStr}T${safeTime}:00Z`);
+}
+
+function bookingWindowsOverlap(
+  aStart: string,
+  aStartTime: string | undefined,
+  aEnd: string,
+  aEndTime: string | undefined,
+  bStart: string,
+  bStartTime: string | undefined,
+  bEnd: string,
+  bEndTime: string | undefined,
+): boolean {
+  const aS = toWindowMs(aStart, aStartTime, '08:00');
+  const aE = toWindowMs(aEnd, aEndTime, '17:00');
+  const bS = toWindowMs(bStart, bStartTime, '08:00');
+  const bE = toWindowMs(bEnd, bEndTime, '17:00');
+  return aS < bE && bS < aE;
 }
 
 function createInitialLocalStore(): LocalStore {
@@ -87,6 +121,7 @@ function createInitialLocalStore(): LocalStore {
         id: 'usr-maya',
         name: 'Maya Okello',
         email: 'maya.okello@acme.org',
+        phone: '+256 701 334 110',
         password: 'demo-password',
         role: 'admin',
         department: 'IT Operations',
@@ -98,6 +133,7 @@ function createInitialLocalStore(): LocalStore {
         id: 'usr-samuel',
         name: 'Samuel Kigozi',
         email: 'samuel.kigozi@acme.org',
+        phone: '+256 772 418 920',
         password: 'demo-password',
         role: 'user',
         department: 'Field Engineering',
@@ -109,6 +145,7 @@ function createInitialLocalStore(): LocalStore {
         id: 'usr-grace',
         name: 'Grace Namuli',
         email: 'grace.namuli@acme.org',
+        phone: '+256 752 619 402',
         password: 'demo-password',
         role: 'user',
         department: 'Communications',
@@ -120,6 +157,7 @@ function createInitialLocalStore(): LocalStore {
         id: 'usr-david',
         name: 'David Ochieng',
         email: 'david.ochieng@acme.org',
+        phone: '+256 774 209 815',
         password: 'demo-password',
         role: 'admin',
         department: 'Facilities & Logistics',
@@ -131,6 +169,7 @@ function createInitialLocalStore(): LocalStore {
         id: 'usr-amina',
         name: 'Amina Nakato',
         email: 'amina.nakato@acme.org',
+        phone: '+256 782 553 190',
         password: 'demo-password',
         role: 'user',
         department: 'Research & M&E',
@@ -255,9 +294,12 @@ function createInitialLocalStore(): LocalStore {
         requesterId: 'usr-samuel',
         requesterName: 'Samuel Kigozi',
         requesterEmail: 'samuel.kigozi@acme.org',
+        requesterPhone: '+256 772 418 920',
         department: 'Field Engineering',
         start: addDaysIsoDate(now, -6),
+        startTime: '08:00',
         end: addDaysIsoDate(now, -1),
+        endTime: '17:00',
         purpose: 'Jinja solar telemetry firmware calibration and data export.',
         status: 'Issued',
         createdAt: addHoursIso(now, -24 * 7),
@@ -273,9 +315,12 @@ function createInitialLocalStore(): LocalStore {
         requesterId: 'usr-grace',
         requesterName: 'Grace Namuli',
         requesterEmail: 'grace.namuli@acme.org',
+        requesterPhone: '+256 752 619 402',
         department: 'Communications',
         start: addDaysIsoDate(now, -2),
+        startTime: '08:30',
         end: addDaysIsoDate(now, 2),
+        endTime: '16:30',
         purpose: 'Stakeholder documentary interviews across Wakiso district.',
         status: 'Issued',
         createdAt: addHoursIso(now, -24 * 3),
@@ -291,10 +336,13 @@ function createInitialLocalStore(): LocalStore {
         requesterId: 'usr-grace',
         requesterName: 'Grace Namuli',
         requesterEmail: 'grace.namuli@acme.org',
+        requesterPhone: '+256 752 619 402',
         department: 'Communications',
         start: addDaysIsoDate(now, 1),
+        startTime: '08:00',
         end: addDaysIsoDate(now, 4),
-        purpose: 'Annual impact film production at Kampala Innovation Hub.',
+        endTime: '17:00',
+        purpose: 'Annual impact film production at Lubaga Hospital.',
         status: 'Approved',
         createdAt: addHoursIso(now, -32),
         approvedAt: addHoursIso(now, -24),
@@ -308,10 +356,13 @@ function createInitialLocalStore(): LocalStore {
         requesterId: 'usr-amina',
         requesterName: 'Amina Nakato',
         requesterEmail: 'amina.nakato@acme.org',
+        requesterPhone: '+256 782 553 190',
         department: 'Research & M&E',
         start: addDaysIsoDate(now, 2),
+        startTime: '07:30',
         end: addDaysIsoDate(now, 5),
-        purpose: 'Remote baseline survey uplink in Karamoja cluster.',
+        endTime: '18:00',
+        purpose: 'Remote baseline survey uplink in outreach cluster.',
         status: 'Pending approval',
         createdAt: addHoursIso(now, -6),
       },
@@ -323,10 +374,13 @@ function createInitialLocalStore(): LocalStore {
         requesterId: 'usr-samuel',
         requesterName: 'Samuel Kigozi',
         requesterEmail: 'samuel.kigozi@acme.org',
+        requesterPhone: '+256 772 418 920',
         department: 'Field Engineering',
         start: addDaysIsoDate(now, 3),
-        end: addDaysIsoDate(now, 4),
-        purpose: 'Q4 engineering architecture review workshop.',
+        startTime: '09:00',
+        end: addDaysIsoDate(now, 3),
+        endTime: '13:00',
+        purpose: 'Morning clinical operations briefing & engineering review.',
         status: 'Pending approval',
         createdAt: addHoursIso(now, -3),
       },
@@ -338,11 +392,15 @@ function createInitialLocalStore(): LocalStore {
         requesterId: 'usr-amina',
         requesterName: 'Amina Nakato',
         requesterEmail: 'amina.nakato@acme.org',
+        requesterPhone: '+256 782 553 190',
         department: 'Research & M&E',
         start: addDaysIsoDate(now, -16),
+        startTime: '08:00',
         end: addDaysIsoDate(now, -12),
+        endTime: '17:00',
         purpose: 'Household GIS parcel verification in Mbale.',
         status: 'Returned',
+        returnRemarks: 'Tablet screen clean, protective case and charger verified.',
         createdAt: addHoursIso(now, -24 * 17),
         approvedAt: addHoursIso(now, -24 * 17 + 5),
         issuedAt: addHoursIso(now, -24 * 16),
@@ -357,11 +415,15 @@ function createInitialLocalStore(): LocalStore {
         requesterId: 'usr-grace',
         requesterName: 'Grace Namuli',
         requesterEmail: 'grace.namuli@acme.org',
+        requesterPhone: '+256 752 619 402',
         department: 'Communications',
         start: addDaysIsoDate(now, -23),
+        startTime: '08:00',
         end: addDaysIsoDate(now, -19),
+        endTime: '17:00',
         purpose: 'Color grading for regional partner showcase.',
         status: 'Returned',
+        returnRemarks: 'Flight case latches intact, USB-C hub cable included.',
         createdAt: addHoursIso(now, -24 * 25),
         approvedAt: addHoursIso(now, -24 * 24 + 8),
         issuedAt: addHoursIso(now, -24 * 23),
@@ -376,11 +438,15 @@ function createInitialLocalStore(): LocalStore {
         requesterId: 'usr-samuel',
         requesterName: 'Samuel Kigozi',
         requesterEmail: 'samuel.kigozi@acme.org',
+        requesterPhone: '+256 772 418 920',
         department: 'Field Engineering',
         start: addDaysIsoDate(now, -32),
+        startTime: '08:00',
         end: addDaysIsoDate(now, -28),
-        purpose: 'Backup connectivity for Gulu substation audit.',
+        endTime: '17:00',
+        purpose: 'Backup connectivity for outreach clinic audit.',
         status: 'Returned',
+        returnRemarks: 'DC inverter tested after return; ready for next deployment.',
         createdAt: addHoursIso(now, -24 * 34),
         approvedAt: addHoursIso(now, -24 * 34 + 30),
         issuedAt: addHoursIso(now, -24 * 32),
@@ -395,9 +461,12 @@ function createInitialLocalStore(): LocalStore {
         requesterId: 'usr-amina',
         requesterName: 'Amina Nakato',
         requesterEmail: 'amina.nakato@acme.org',
+        requesterPhone: '+256 782 553 190',
         department: 'Research & M&E',
         start: addDaysIsoDate(now, -10),
+        startTime: '09:00',
         end: addDaysIsoDate(now, -8),
+        endTime: '16:00',
         purpose: 'Wetland boundary orthomosaic capture.',
         status: 'Rejected',
         createdAt: addHoursIso(now, -24 * 12),
@@ -687,10 +756,19 @@ export const api = {
   },
 
   auth: {
-    async login(email: string, password: string, portal: PortalType = 'user'): Promise<AuthSession> {
+    async login(
+      email: string,
+      password: string,
+      portal: PortalType = 'user',
+      phone?: string,
+    ): Promise<AuthSession> {
       const cleanEmail = email.trim().toLowerCase();
+      const cleanPhone = normalizePhone(phone);
       if (!cleanEmail || !password) {
         throw new ApiError('Work email and password are required.', 400);
+      }
+      if (cleanPhone && !isValidPhone(cleanPhone)) {
+        throw new ApiError('Enter a valid phone number (at least 7 digits).', 400);
       }
 
       if (API_BASE) {
@@ -698,7 +776,12 @@ export const api = {
           const res = await fetch(`${API_BASE}/api/auth/login`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email: cleanEmail, password, portal }),
+            body: JSON.stringify({
+              email: cleanEmail,
+              password,
+              portal,
+              ...(cleanPhone ? { phone: cleanPhone } : {}),
+            }),
           });
           const data = (await res.json().catch(() => ({}))) as {
             error?: string;
@@ -746,6 +829,10 @@ export const api = {
         throw new ApiError('Administrator accounts must sign in through the Admin Portal.', 403);
       }
 
+      if (cleanPhone) {
+        user.phone = cleanPhone;
+      }
+
       const publicUser = stripPassword(user);
       store.auditEvents.unshift({
         id: `aud-${Date.now().toString(36)}`,
@@ -755,7 +842,7 @@ export const api = {
         actorEmail: publicUser.email,
         targetType: 'session',
         targetId: publicUser.id,
-        details: `${publicUser.name} signed in to ${portal === 'admin' ? 'Admin Portal' : 'User Portal'}.`,
+        details: `${publicUser.name} signed in to ${portal === 'admin' ? 'Admin Portal' : 'User Portal'}${publicUser.phone ? ` (${publicUser.phone})` : ''}.`,
         createdAt: new Date().toISOString(),
       });
       saveLocalStore(store);
@@ -774,18 +861,22 @@ export const api = {
       if (portal === 'admin') {
         return api.auth.login('maya.okello@acme.org', 'demo-password', 'admin');
       }
-      return api.auth.login('samuel.kigozi@acme.org', 'demo-password', 'user');
+      return api.auth.login('samuel.kigozi@acme.org', 'demo-password', 'user', '+256 772 418 920');
     },
 
     async register(payload: RegisterPayload): Promise<RegisterResponse> {
       const cleanName = payload.name.trim();
       const cleanDept = payload.department.trim();
+      const cleanPhone = normalizePhone(payload.phone);
       const cleanEmail = payload.email.trim().toLowerCase();
       if (cleanName.length < 2 || cleanDept.length < 2 || !cleanEmail.includes('@') || payload.password.length < 6) {
         throw new ApiError(
           'Enter full name, department, valid work email, and a password of at least 6 characters.',
           400,
         );
+      }
+      if (cleanPhone && !isValidPhone(cleanPhone)) {
+        throw new ApiError('Enter a valid phone number (at least 7 digits).', 400);
       }
 
       return requestWithFallback<RegisterResponse>(
@@ -795,6 +886,7 @@ export const api = {
           body: JSON.stringify({
             name: cleanName,
             department: cleanDept,
+            ...(cleanPhone ? { phone: cleanPhone } : {}),
             email: cleanEmail,
             password: payload.password,
           }),
@@ -811,6 +903,7 @@ export const api = {
           if (existing) {
             existing.name = cleanName;
             existing.department = cleanDept;
+            if (cleanPhone) existing.phone = cleanPhone;
             existing.password = payload.password;
             existing.status = 'Pending';
             existing.avatarInitials = makeInitials(cleanName);
@@ -821,6 +914,7 @@ export const api = {
               id: userId,
               name: cleanName,
               email: cleanEmail,
+              phone: cleanPhone || undefined,
               password: payload.password,
               role: 'user',
               department: cleanDept,
@@ -1207,11 +1301,16 @@ export const api = {
         () => {
           const actor = requireLocalSession();
           const cleanPurpose = payload.purpose.trim();
+          const startTime =
+            payload.startTime && isValidTimeStr(payload.startTime) ? payload.startTime : '08:00';
+          const endTime =
+            payload.endTime && isValidTimeStr(payload.endTime) ? payload.endTime : '17:00';
+
           if (!payload.assetId || !payload.start || !payload.end) {
             throw new ApiError('Select an asset and valid start and return dates.', 400);
           }
-          if (payload.end < payload.start) {
-            throw new ApiError('Return date must be on or after the start date.', 400);
+          if (toWindowMs(payload.end, endTime, '17:00') <= toWindowMs(payload.start, startTime, '08:00')) {
+            throw new ApiError('Return date & time must be after the start date & time.', 400);
           }
           if (cleanPurpose.length < 3) {
             throw new ApiError('Purpose must be at least 3 characters.', 400);
@@ -1227,12 +1326,21 @@ export const api = {
           const conflict = store.bookings.find(
             (b) =>
               b.assetId === asset.id &&
-              ACTIVE_BOOKING_STATUSES.includes(b.status) &&
-              datesOverlap(payload.start, payload.end, b.start, b.end),
+              CONFIRMED_BOOKING_STATUSES.includes(b.status) &&
+              bookingWindowsOverlap(
+                payload.start,
+                startTime,
+                payload.end,
+                endTime,
+                b.start,
+                b.startTime,
+                b.end,
+                b.endTime,
+              ),
           );
           if (conflict) {
             throw new ApiError(
-              `Date conflict with ${conflict.id} (${conflict.start} to ${conflict.end}, ${conflict.status}).`,
+              `Schedule conflict with ${conflict.id} (${conflict.start} ${conflict.startTime || '08:00'} to ${conflict.end} ${conflict.endTime || '17:00'}, ${conflict.status}).`,
               409,
             );
           }
@@ -1245,9 +1353,12 @@ export const api = {
             requesterId: actor.id,
             requesterName: actor.name,
             requesterEmail: actor.email,
+            requesterPhone: actor.phone,
             department: actor.department,
             start: payload.start,
+            startTime,
             end: payload.end,
+            endTime,
             purpose: cleanPurpose,
             status: 'Pending approval',
             notes: payload.notes?.trim() || undefined,
@@ -1257,7 +1368,7 @@ export const api = {
           store.notifications.unshift({
             id: `ntf-${Date.now().toString(36)}`,
             title: 'New booking awaits approval',
-            message: `${actor.name} requested ${asset.name} (${booking.id}).`,
+            message: `${actor.name} requested ${asset.name} (${booking.id}) for ${payload.start} ${startTime}–${endTime}.`,
             type: 'booking',
             read: false,
             createdAt: booking.createdAt,
@@ -1271,7 +1382,7 @@ export const api = {
             actorEmail: actor.email,
             targetType: 'booking',
             targetId: booking.id,
-            details: `Requested ${asset.name} (${asset.tag}) from ${payload.start} to ${payload.end}.`,
+            details: `Requested ${asset.name} (${asset.tag}) from ${payload.start} ${startTime} to ${payload.end} ${endTime}.`,
             createdAt: booking.createdAt,
           });
           saveLocalStore(store);
@@ -1284,11 +1395,11 @@ export const api = {
     async updateStatus(
       id: string,
       status: BookingStatus,
-      notes?: string,
+      remarks?: string,
     ): Promise<{ booking: Booking; asset?: Asset }> {
       return requestWithFallback<{ booking: Booking; asset?: Asset }>(
         `/api/bookings/${encodeURIComponent(id)}/status`,
-        { method: 'PATCH', body: JSON.stringify({ status, notes }) },
+        { method: 'PATCH', body: JSON.stringify({ status, remarks, notes: remarks }) },
         () => {
           const actor = requireLocalSession();
           const store = loadLocalStore();
@@ -1316,15 +1427,46 @@ export const api = {
             throw new ApiError('Administrator access required for booking approvals and checkouts.', 403);
           }
 
+          if (status === 'Approved') {
+            const conflict = store.bookings.find(
+              (b) =>
+                b.id !== booking.id &&
+                b.assetId === booking.assetId &&
+                CONFIRMED_BOOKING_STATUSES.includes(b.status) &&
+                bookingWindowsOverlap(
+                  booking.start,
+                  booking.startTime,
+                  booking.end,
+                  booking.endTime,
+                  b.start,
+                  b.startTime,
+                  b.end,
+                  b.endTime,
+                ),
+            );
+            if (conflict) {
+              throw new ApiError(
+                `Cannot approve: overlaps ${conflict.id} (${conflict.start} ${conflict.startTime || '08:00'} to ${conflict.end} ${conflict.endTime || '17:00'}, ${conflict.status}).`,
+                409,
+              );
+            }
+          }
+
+          const cleanRemarks = remarks?.trim() || '';
           const prevStatus = booking.status;
           const nowIso = new Date().toISOString();
           booking.status = status;
           booking.decisionBy = actor.name;
-          if (notes?.trim()) booking.notes = notes.trim();
-          if (status === 'Approved') booking.approvedAt = nowIso;
-          if (status === 'Issued') booking.issuedAt = nowIso;
-          if (status === 'Returned') booking.returnedAt = nowIso;
-          if (status === 'Rejected') booking.rejectedAt = nowIso;
+
+          if (status === 'Returned') {
+            if (cleanRemarks) booking.returnRemarks = cleanRemarks;
+            booking.returnedAt = nowIso;
+          } else {
+            if (cleanRemarks) booking.notes = cleanRemarks;
+            if (status === 'Approved') booking.approvedAt = nowIso;
+            if (status === 'Issued') booking.issuedAt = nowIso;
+            if (status === 'Rejected') booking.rejectedAt = nowIso;
+          }
 
           const asset = store.assets.find((a) => a.id === booking.assetId);
           if (asset) {
@@ -1335,7 +1477,7 @@ export const api = {
             id: `ntf-${Date.now().toString(36)}`,
             userId: booking.requesterId,
             title: `Booking ${status.toLowerCase()}`,
-            message: `${booking.assetName} (${booking.id}) updated to ${status} by ${actor.name}.`,
+            message: `${booking.assetName} (${booking.id}) updated to ${status} by ${actor.name}${cleanRemarks ? ` — "${cleanRemarks}"` : '.'}`,
             type: status === 'Returned' ? 'return' : 'approval',
             read: false,
             createdAt: nowIso,
@@ -1349,7 +1491,7 @@ export const api = {
             actorEmail: actor.email,
             targetType: 'booking',
             targetId: booking.id,
-            details: `Changed ${booking.id} (${booking.assetTag}) from ${prevStatus} to ${status}.`,
+            details: `Changed ${booking.id} (${booking.assetTag}) from ${prevStatus} to ${status}${cleanRemarks ? ` · Remarks: ${cleanRemarks}` : '.'}`,
             createdAt: nowIso,
           });
           saveLocalStore(store);

@@ -10,7 +10,7 @@ import {
   ShieldCheck,
   Tablet,
 } from 'lucide-react';
-import type { AssetIcon, AssetStatus, BookingStatus, UserStatus } from '../types';
+import type { AssetIcon, AssetStatus, Booking, BookingStatus, UserStatus } from '../types';
 
 const ORG_LOGO_SRC = '/assets/aistudio/Screenshot_2026-12-15_114524_cbd2ffff.png';
 
@@ -109,6 +109,188 @@ export function formatRelativeDate(iso: string): string {
   });
 }
 
-export function isBookingOverdue(booking: { status: BookingStatus; end: string }, todayIso: string): boolean {
-  return booking.status === 'Issued' && booking.end < todayIso;
+export function toDateTimeMs(dateStr: string, timeStr: string | undefined, fallbackTime: string): number {
+  const safeTime = timeStr && /^\d{2}:\d{2}$/.test(timeStr) ? timeStr : fallbackTime;
+  return Date.parse(`${dateStr}T${safeTime}:00`);
+}
+
+export function bookingWindowsOverlap(
+  aStart: string,
+  aStartTime: string | undefined,
+  aEnd: string,
+  aEndTime: string | undefined,
+  bStart: string,
+  bStartTime: string | undefined,
+  bEnd: string,
+  bEndTime: string | undefined,
+): boolean {
+  const aS = toDateTimeMs(aStart, aStartTime, '08:00');
+  const aE = toDateTimeMs(aEnd, aEndTime, '17:00');
+  const bS = toDateTimeMs(bStart, bStartTime, '08:00');
+  const bE = toDateTimeMs(bEnd, bEndTime, '17:00');
+  if (Number.isNaN(aS) || Number.isNaN(aE) || Number.isNaN(bS) || Number.isNaN(bE)) {
+    return aStart <= bEnd && bStart <= aEnd;
+  }
+  return aS < bE && bS < aE;
+}
+
+export function formatBookingDuration(
+  start: string,
+  startTime: string | undefined,
+  end: string,
+  endTime: string | undefined,
+): string {
+  const s = toDateTimeMs(start, startTime, '08:00');
+  const e = toDateTimeMs(end, endTime, '17:00');
+  if (Number.isNaN(s) || Number.isNaN(e) || e <= s) return '0h';
+  const totalMins = Math.round((e - s) / 60000);
+  const days = Math.floor(totalMins / (24 * 60));
+  const remMins = totalMins % (24 * 60);
+  const hours = Math.floor(remMins / 60);
+  const mins = remMins % 60;
+
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${days}d`);
+  if (hours > 0) parts.push(`${hours}h`);
+  if (mins > 0 && days === 0) parts.push(`${mins}m`);
+  return parts.join(' ') || '0m';
+}
+
+export function formatBookingWindow(booking: {
+  start: string;
+  startTime?: string;
+  end: string;
+  endTime?: string;
+}): string {
+  const sTime = booking.startTime || '08:00';
+  const eTime = booking.endTime || '17:00';
+  if (booking.start === booking.end) {
+    return `${booking.start} · ${sTime}–${eTime}`;
+  }
+  return `${booking.start} ${sTime} → ${booking.end} ${eTime}`;
+}
+
+export function analyzeBookingTiming(
+  target: Booking,
+  allBookings: Booking[],
+): {
+  durationLabel: string;
+  leadLabel: string;
+  advisoryTone: 'ok' | 'warn' | 'danger';
+  advisoryLabel: string;
+} {
+  const durationLabel = formatBookingDuration(
+    target.start,
+    target.startTime,
+    target.end,
+    target.endTime,
+  );
+  const startMs = toDateTimeMs(target.start, target.startTime, '08:00');
+  const endMs = toDateTimeMs(target.end, target.endTime, '17:00');
+  const nowMs = Date.now();
+  const diffHrs = Math.round((startMs - nowMs) / 3600000);
+
+  let leadLabel = 'Scheduled';
+  if (diffHrs < 0) {
+    leadLabel = 'Requested start passed';
+  } else if (diffHrs <= 4) {
+    leadLabel = `Urgent · starts in ${Math.max(1, diffHrs)}h`;
+  } else if (diffHrs < 24) {
+    leadLabel = `Starts in ${diffHrs}h`;
+  } else {
+    const days = Math.round(diffHrs / 24);
+    leadLabel = `Starts in ${days}d`;
+  }
+
+  const others = allBookings.filter(
+    (b) =>
+      b.id !== target.id &&
+      b.assetId === target.assetId &&
+      (b.status === 'Pending approval' || b.status === 'Approved' || b.status === 'Issued'),
+  );
+
+  const confirmedConflict = others.find(
+    (b) =>
+      (b.status === 'Approved' || b.status === 'Issued') &&
+      bookingWindowsOverlap(
+        target.start,
+        target.startTime,
+        target.end,
+        target.endTime,
+        b.start,
+        b.startTime,
+        b.end,
+        b.endTime,
+      ),
+  );
+  if (confirmedConflict) {
+    return {
+      durationLabel,
+      leadLabel,
+      advisoryTone: 'danger',
+      advisoryLabel: `Overlaps ${confirmedConflict.id} (${confirmedConflict.status})`,
+    };
+  }
+
+  const pendingConflict = others.find(
+    (b) =>
+      b.status === 'Pending approval' &&
+      bookingWindowsOverlap(
+        target.start,
+        target.startTime,
+        target.end,
+        target.endTime,
+        b.start,
+        b.startTime,
+        b.end,
+        b.endTime,
+      ),
+  );
+  if (pendingConflict) {
+    return {
+      durationLabel,
+      leadLabel,
+      advisoryTone: 'warn',
+      advisoryLabel: `Competes with pending ${pendingConflict.id}`,
+    };
+  }
+
+  const tightTurnaround = others.find((b) => {
+    const bS = toDateTimeMs(b.start, b.startTime, '08:00');
+    const bE = toDateTimeMs(b.end, b.endTime, '17:00');
+    const gapBefore = startMs - bE;
+    const gapAfter = bS - endMs;
+    return (gapBefore >= 0 && gapBefore < 2 * 3600000) || (gapAfter >= 0 && gapAfter < 2 * 3600000);
+  });
+
+  if (tightTurnaround) {
+    return {
+      durationLabel,
+      leadLabel,
+      advisoryTone: 'warn',
+      advisoryLabel: `Tight turnaround (<2h from ${tightTurnaround.id})`,
+    };
+  }
+
+  return {
+    durationLabel,
+    leadLabel,
+    advisoryTone: 'ok',
+    advisoryLabel: 'Time slot clear',
+  };
+}
+
+export function isBookingOverdue(
+  booking: { status: BookingStatus; end: string; endTime?: string },
+  todayIso: string,
+): boolean {
+  if (booking.status !== 'Issued') return false;
+  if (booking.end < todayIso) return true;
+  if (booking.end === todayIso && booking.endTime && /^\d{2}:\d{2}$/.test(booking.endTime)) {
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    return booking.endTime < `${hh}:${mm}`;
+  }
+  return false;
 }

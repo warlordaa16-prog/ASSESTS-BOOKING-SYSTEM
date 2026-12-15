@@ -6,6 +6,7 @@ export interface User {
   id: string;
   name: string;
   email: string;
+  phone?: string;
   role: UserRole;
   department: string;
   status: UserStatus;
@@ -56,12 +57,16 @@ export interface Booking {
   requesterId: string;
   requesterName: string;
   requesterEmail: string;
+  requesterPhone?: string;
   department: string;
   start: string;
+  startTime?: string;
   end: string;
+  endTime?: string;
   purpose: string;
   status: BookingStatus;
   notes?: string;
+  returnRemarks?: string;
   createdAt: string;
   approvedAt?: string;
   issuedAt?: string;
@@ -137,6 +142,7 @@ export interface AuthSession {
 export interface RegisterPayload {
   name: string;
   department: string;
+  phone?: string;
   email: string;
   password: string;
 }
@@ -150,7 +156,9 @@ export interface RegisterResponse {
 export interface CreateBookingPayload {
   assetId: string;
   start: string;
+  startTime?: string;
   end: string;
+  endTime?: string;
   purpose: string;
   notes?: string;
 }
@@ -170,6 +178,7 @@ export interface CreateAssetPayload {
 export interface InviteUserPayload {
   name: string;
   email: string;
+  phone?: string;
   role: UserRole;
   department: string;
 }

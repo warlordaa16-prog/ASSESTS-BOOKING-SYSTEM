@@ -1,7 +1,13 @@
-import { useEffect, useState } from 'react';
-import { Download, Plus, Search } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { CheckCircle2, Clock, Download, MessageSquareText, Phone, Plus, Search, X } from 'lucide-react';
 import type { Booking, BookingStatus, PortalType, User } from '../types';
-import { bookingBadgeClass, isBookingOverdue } from './AssetIcons';
+import {
+  analyzeBookingTiming,
+  bookingBadgeClass,
+  formatBookingDuration,
+  formatBookingWindow,
+  isBookingOverdue,
+} from './AssetIcons';
 
 interface BookingsProps {
   bookings: Booking[];
@@ -10,7 +16,7 @@ interface BookingsProps {
   initialStatusFilter?: string;
   initialDateFilter?: 'all' | 'month' | 'overdue';
   onOpenNewBooking: () => void;
-  onUpdateStatus: (id: string, status: BookingStatus) => Promise<void>;
+  onUpdateStatus: (id: string, status: BookingStatus, remarks?: string) => Promise<void>;
 }
 
 function escapeCsvCell(value: string): string {
@@ -31,6 +37,11 @@ export function Bookings({
   const [statusFilter, setStatusFilter] = useState<string>(initialStatusFilter);
   const [dateFilter, setDateFilter] = useState<'all' | 'month' | 'overdue'>(initialDateFilter);
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  // Admin Return Approval Remarks Modal State
+  const [returnTarget, setReturnTarget] = useState<Booking | null>(null);
+  const [returnRemarks, setReturnRemarks] = useState('');
+  const [returnSubmitting, setReturnSubmitting] = useState(false);
 
   useEffect(() => {
     setStatusFilter(initialStatusFilter);
@@ -56,8 +67,10 @@ export function Bookings({
       b.assetName.toLowerCase().includes(q) ||
       b.assetTag.toLowerCase().includes(q) ||
       b.requesterName.toLowerCase().includes(q) ||
+      (b.requesterPhone || '').toLowerCase().includes(q) ||
       b.department.toLowerCase().includes(q) ||
-      b.purpose.toLowerCase().includes(q);
+      b.purpose.toLowerCase().includes(q) ||
+      (b.returnRemarks || '').toLowerCase().includes(q);
 
     const matchesStatus = statusFilter === 'all' || b.status === statusFilter;
 
@@ -74,12 +87,30 @@ export function Bookings({
     return matchesSearch && matchesStatus && matchesDate;
   });
 
-  const handleAction = async (id: string, nextStatus: BookingStatus) => {
+  const handleAction = async (id: string, nextStatus: BookingStatus, remarks?: string) => {
     setBusyId(id);
     try {
-      await onUpdateStatus(id, nextStatus);
+      await onUpdateStatus(id, nextStatus, remarks);
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const openReturnApproval = (booking: Booking) => {
+    setReturnTarget(booking);
+    setReturnRemarks('');
+  };
+
+  const submitReturnApproval = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!returnTarget) return;
+    setReturnSubmitting(true);
+    try {
+      await handleAction(returnTarget.id, 'Returned', returnRemarks.trim() || undefined);
+      setReturnTarget(null);
+      setReturnRemarks('');
+    } finally {
+      setReturnSubmitting(false);
     }
   };
 
@@ -89,12 +120,16 @@ export function Bookings({
       'Asset Name',
       'Asset Tag',
       'Requester',
+      'Phone',
       'Email',
       'Department',
       'Start Date',
+      'Start Time',
       'Return Date',
+      'Return Time',
       'Status',
       'Purpose',
+      'Return Remarks',
     ];
     const rows = filtered.map((b) =>
       [
@@ -102,12 +137,16 @@ export function Bookings({
         b.assetName,
         b.assetTag,
         b.requesterName,
+        b.requesterPhone || '',
         b.requesterEmail,
         b.department,
         b.start,
+        b.startTime || '08:00',
         b.end,
+        b.endTime || '17:00',
         b.status,
         b.purpose,
+        b.returnRemarks || '',
       ]
         .map(escapeCsvCell)
         .join(','),
@@ -117,14 +156,14 @@ export function Bookings({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `assetflow-bookings-${todayIso}.csv`;
+    link.download = `lubaga-hospital-bookings-${todayIso}.csv`;
     document.body.appendChild(link);
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
   };
 
-  const isAdmin = currentUser.role === 'admin';
+  const isAdmin = currentUser.role === 'admin' && portal === 'admin';
 
   return (
     <>
@@ -133,8 +172,8 @@ export function Bookings({
           <h1 className="af-page-title">{isUserPortal ? 'My Bookings' : 'All Bookings'}</h1>
           <p className="af-page-subtitle">
             {isUserPortal
-              ? 'Track your equipment requests, approved pickups, and returns.'
-              : 'Manage approvals, physical checkouts, active loans, and equipment returns.'}
+              ? 'Track your equipment requisitions, scheduled time slots, pickups, and return remarks.'
+              : 'Review time-slot schedules, approve or reject requests, issue gear, and record return inspection remarks.'}
           </p>
         </div>
 
@@ -165,7 +204,7 @@ export function Bookings({
                 className="af-input af-input-search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search ID, asset, requester, department..."
+                placeholder="Search ID, asset, requester, phone, remarks..."
                 aria-label="Search bookings"
               />
             </div>
@@ -218,7 +257,7 @@ export function Bookings({
                   <th>Booking</th>
                   <th>Asset</th>
                   <th>Requester</th>
-                  <th>Dates</th>
+                  <th>Schedule & Time</th>
                   <th>Status</th>
                   <th style={{ textAlign: 'right' }}>Actions</th>
                 </tr>
@@ -228,6 +267,13 @@ export function Bookings({
                   const overdue = isBookingOverdue(booking, todayIso);
                   const canReturn = isAdmin || booking.requesterId === currentUser.id;
                   const isBusy = busyId === booking.id;
+                  const timing = analyzeBookingTiming(booking, bookings);
+                  const durationLabel = formatBookingDuration(
+                    booking.start,
+                    booking.startTime,
+                    booking.end,
+                    booking.endTime,
+                  );
 
                   return (
                     <tr key={booking.id}>
@@ -236,6 +282,12 @@ export function Bookings({
                         <div className="af-cell-sub" style={{ maxWidth: 240 }}>
                           {booking.purpose}
                         </div>
+                        {booking.returnRemarks && (
+                          <div className="af-remarks-note">
+                            <MessageSquareText size={12} style={{ flexShrink: 0, marginTop: 2 }} />
+                            <span>Return remarks: {booking.returnRemarks}</span>
+                          </div>
+                        )}
                       </td>
                       <td>
                         <div className="af-cell-title">{booking.assetName}</div>
@@ -244,10 +296,27 @@ export function Bookings({
                       <td>
                         <div className="af-cell-title">{booking.requesterName}</div>
                         <div className="af-cell-sub">{booking.department}</div>
+                        {booking.requesterPhone && (
+                          <div className="af-cell-sub tabular-nums" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                            <Phone size={11} />
+                            <span>{booking.requesterPhone}</span>
+                          </div>
+                        )}
                       </td>
                       <td>
                         <div className="af-cell-title tabular-nums">
-                          {booking.start} to {booking.end}
+                          {formatBookingWindow(booking)}
+                        </div>
+                        <div className="af-cell-sub tabular-nums" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                          <span className="af-time-chip">
+                            <Clock size={11} />
+                            {durationLabel}
+                          </span>
+                          {booking.status === 'Pending approval' && (
+                            <span className={`af-advisory-tag ${timing.advisoryTone}`}>
+                              {timing.leadLabel} · {timing.advisoryLabel}
+                            </span>
+                          )}
                         </div>
                         {overdue && (
                           <div className="af-cell-sub" style={{ color: '#f87171', fontWeight: 600 }}>
@@ -309,9 +378,13 @@ export function Bookings({
                               type="button"
                               className="af-btn af-btn-secondary af-btn-sm"
                               disabled={isBusy}
-                              onClick={() => handleAction(booking.id, 'Returned')}
+                              onClick={() =>
+                                isAdmin
+                                  ? openReturnApproval(booking)
+                                  : handleAction(booking.id, 'Returned')
+                              }
                             >
-                              Mark returned
+                              {isAdmin ? 'Approve return' : 'Mark returned'}
                             </button>
                           )}
 
@@ -350,6 +423,7 @@ export function Bookings({
               const overdue = isBookingOverdue(booking, todayIso);
               const canReturn = isAdmin || booking.requesterId === currentUser.id;
               const isBusy = busyId === booking.id;
+              const timing = analyzeBookingTiming(booking, bookings);
 
               return (
                 <article key={booking.id} className="af-mobile-record-card">
@@ -372,11 +446,25 @@ export function Bookings({
                   <div className="af-mobile-record-meta">
                     <span>
                       {booking.requesterName} · {booking.department}
+                      {booking.requesterPhone ? ` (${booking.requesterPhone})` : ''}
                     </span>
                     <span className="tabular-nums">
-                      {booking.start} to {booking.end}
+                      {formatBookingWindow(booking)} ({timing.durationLabel})
                     </span>
                   </div>
+
+                  {booking.status === 'Pending approval' && (
+                    <div className={`af-advisory-tag ${timing.advisoryTone}`} style={{ alignSelf: 'flex-start' }}>
+                      {timing.leadLabel} · {timing.advisoryLabel}
+                    </div>
+                  )}
+
+                  {booking.returnRemarks && (
+                    <div className="af-remarks-note">
+                      <MessageSquareText size={13} style={{ flexShrink: 0, marginTop: 2 }} />
+                      <span>Return remarks: {booking.returnRemarks}</span>
+                    </div>
+                  )}
 
                   {overdue && (
                     <div className="af-cell-sub" style={{ color: '#f87171', fontWeight: 600 }}>
@@ -432,9 +520,13 @@ export function Bookings({
                         type="button"
                         className="af-btn af-btn-secondary af-btn-touch"
                         disabled={isBusy}
-                        onClick={() => handleAction(booking.id, 'Returned')}
+                        onClick={() =>
+                          isAdmin
+                            ? openReturnApproval(booking)
+                            : handleAction(booking.id, 'Returned')
+                        }
                       >
-                        Mark returned
+                        {isAdmin ? 'Approve return' : 'Mark returned'}
                       </button>
                     )}
 
@@ -455,6 +547,106 @@ export function Bookings({
           )}
         </div>
       </section>
+
+      {returnTarget && (
+        <div
+          className="af-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="return-approval-title"
+          onClick={() => setReturnTarget(null)}
+        >
+          <div className="af-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="af-modal-header">
+              <div>
+                <h2 id="return-approval-title" className="af-card-title">
+                  Approve return · {returnTarget.id}
+                </h2>
+                <p className="af-card-subtitle">
+                  {returnTarget.assetName} ({returnTarget.assetTag})
+                </p>
+              </div>
+              <button
+                type="button"
+                className="af-icon-btn"
+                onClick={() => setReturnTarget(null)}
+                aria-label="Close return approval modal"
+              >
+                <X size={17} />
+              </button>
+            </div>
+
+            <form onSubmit={submitReturnApproval}>
+              <div className="af-modal-body">
+                <div className="af-attention-card">
+                  <div>
+                    <div className="af-cell-title">{returnTarget.requesterName}</div>
+                    <div className="af-cell-sub">
+                      {returnTarget.department}
+                      {returnTarget.requesterPhone ? ` · ${returnTarget.requesterPhone}` : ''}
+                    </div>
+                  </div>
+                  <span className="af-cell-sub tabular-nums">
+                    {formatBookingWindow(returnTarget)}
+                  </span>
+                </div>
+
+                <div className="af-field">
+                  <span className="af-label">Quick inspection note</span>
+                  <div className="af-preset-row">
+                    {[
+                      'All equipment & accessories returned intact',
+                      'Clean unit, battery charged',
+                      'Minor wear noted on outer casing',
+                    ].map((snippet) => (
+                      <button
+                        key={snippet}
+                        type="button"
+                        className="af-btn af-btn-secondary af-btn-sm"
+                        onClick={() => setReturnRemarks(snippet)}
+                      >
+                        {snippet}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="af-field">
+                  <label className="af-label" htmlFor="return-remarks-input">
+                    Return approval remarks
+                  </label>
+                  <textarea
+                    id="return-remarks-input"
+                    className="af-textarea"
+                    value={returnRemarks}
+                    onChange={(e) => setReturnRemarks(e.target.value)}
+                    placeholder="Record condition on return, accessories checked, or any late-return notes..."
+                    rows={3}
+                  />
+                </div>
+              </div>
+
+              <div className="af-modal-footer">
+                <button
+                  type="button"
+                  className="af-btn af-btn-secondary af-btn-touch"
+                  onClick={() => setReturnTarget(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="af-btn af-btn-teal af-btn-touch"
+                  disabled={returnSubmitting}
+                >
+                  <CheckCircle2 size={16} />
+                  <span>{returnSubmitting ? 'Confirming...' : 'Confirm return'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </>
   );
 }

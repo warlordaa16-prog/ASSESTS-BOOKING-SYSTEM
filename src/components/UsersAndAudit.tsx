@@ -17,6 +17,7 @@ export function UsersPage({ users, currentUser, onInviteUser, onUpdateUser }: Us
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
   const [department, setDepartment] = useState('Field Engineering');
   const [role, setRole] = useState<UserRole>('user');
   const [error, setError] = useState<string | null>(null);
@@ -38,10 +39,11 @@ export function UsersPage({ users, currentUser, onInviteUser, onUpdateUser }: Us
     setError(null);
     setSubmitting(true);
     try {
-      await onInviteUser({ name, email, role, department });
+      await onInviteUser({ name, email, phone: phone.trim() || undefined, role, department });
       setShowInvite(false);
       setName('');
       setEmail('');
+      setPhone('');
       setRole('user');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to invite member.');
@@ -115,7 +117,10 @@ export function UsersPage({ users, currentUser, onInviteUser, onUpdateUser }: Us
                           {user.name}
                           {user.id === currentUser.id ? ' (You)' : ''}
                         </div>
-                        <div className="af-cell-sub">{user.email}</div>
+                        <div className="af-cell-sub">
+                          {user.email}
+                          {user.phone ? ` · ${user.phone}` : ''}
+                        </div>
                       </div>
                     </div>
                   </td>
@@ -186,7 +191,10 @@ export function UsersPage({ users, currentUser, onInviteUser, onUpdateUser }: Us
                       {user.name}
                       {user.id === currentUser.id ? ' (You)' : ''}
                     </div>
-                    <div className="af-cell-sub">{user.email}</div>
+                    <div className="af-cell-sub">
+                      {user.email}
+                      {user.phone ? ` · ${user.phone}` : ''}
+                    </div>
                   </div>
                 </div>
                 <span className={`af-badge ${userBadgeClass(user.status)}`}>{user.status}</span>
@@ -283,6 +291,20 @@ export function UsersPage({ users, currentUser, onInviteUser, onUpdateUser }: Us
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="peter.ssemakula@acme.org"
                     required
+                  />
+                </div>
+
+                <div className="af-field">
+                  <label className="af-label" htmlFor="inv-phone">
+                    Phone number (optional)
+                  </label>
+                  <input
+                    id="inv-phone"
+                    type="tel"
+                    className="af-input"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+256 772 000 000"
                   />
                 </div>
 

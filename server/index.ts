@@ -62,6 +62,7 @@ export interface StoredUser {
   id: string;
   name: string;
   email: string;
+  phone?: string;
   passwordHash: string;
   role: UserRole;
   department: string;
@@ -109,12 +110,16 @@ export interface BookingRecord {
   requesterId: string;
   requesterName: string;
   requesterEmail: string;
+  requesterPhone?: string;
   department: string;
   start: string;
+  startTime?: string;
   end: string;
+  endTime?: string;
   purpose: string;
   status: BookingStatus;
   notes?: string;
+  returnRemarks?: string;
   createdAt: string;
   approvedAt?: string;
   issuedAt?: string;
@@ -176,7 +181,23 @@ interface AuthenticatedRequest extends Request {
 const DEV_OTP_CODE = '482910';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const OTP_TTL_MS = 15 * 60 * 1000;
-const ACTIVE_BOOKING_STATUSES: BookingStatus[] = ['Pending approval', 'Approved', 'Issued'];
+const CONFIRMED_BOOKING_STATUSES: BookingStatus[] = ['Approved', 'Issued'];
+
+function isValidTimeStr(value: string): boolean {
+  if (!/^\d{2}:\d{2}$/.test(value)) return false;
+  const [hh, mm] = value.split(':').map(Number);
+  return hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59;
+}
+
+function normalizePhone(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.trim().replace(/\s+/g, ' ');
+}
+
+function isValidPhone(value: string): boolean {
+  const digits = value.replace(/\D/g, '');
+  return /^[\d+\s()-]{7,24}$/.test(value) && digits.length >= 7 && digits.length <= 15;
+}
 
 function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -228,8 +249,26 @@ function isValidIsoDate(value: string): boolean {
   return !Number.isNaN(parsed);
 }
 
-function datesOverlap(aStart: string, aEnd: string, bStart: string, bEnd: string): boolean {
-  return aStart <= bEnd && bStart <= aEnd;
+function toWindowMs(dateStr: string, timeStr: string | undefined, fallbackTime: string): number {
+  const safeTime = timeStr && isValidTimeStr(timeStr) ? timeStr : fallbackTime;
+  return Date.parse(`${dateStr}T${safeTime}:00Z`);
+}
+
+function bookingWindowsOverlap(
+  aStart: string,
+  aStartTime: string | undefined,
+  aEnd: string,
+  aEndTime: string | undefined,
+  bStart: string,
+  bStartTime: string | undefined,
+  bEnd: string,
+  bEndTime: string | undefined,
+): boolean {
+  const aS = toWindowMs(aStart, aStartTime, '08:00');
+  const aE = toWindowMs(aEnd, aEndTime, '17:00');
+  const bS = toWindowMs(bStart, bStartTime, '08:00');
+  const bE = toWindowMs(bEnd, bEndTime, '17:00');
+  return aS < bE && bS < aE;
 }
 
 // ---------------------------------------------------------------------------
@@ -250,6 +289,7 @@ function createSeedStore(): DataStore {
       id: 'usr-maya',
       name: 'Maya Okello',
       email: 'maya.okello@acme.org',
+      phone: '+256 701 334 110',
       passwordHash: demoPasswordHash,
       role: 'admin',
       department: 'IT Operations',
@@ -261,6 +301,7 @@ function createSeedStore(): DataStore {
       id: 'usr-samuel',
       name: 'Samuel Kigozi',
       email: 'samuel.kigozi@acme.org',
+      phone: '+256 772 418 920',
       passwordHash: demoPasswordHash,
       role: 'user',
       department: 'Field Engineering',
@@ -272,6 +313,7 @@ function createSeedStore(): DataStore {
       id: 'usr-grace',
       name: 'Grace Namuli',
       email: 'grace.namuli@acme.org',
+      phone: '+256 752 619 402',
       passwordHash: demoPasswordHash,
       role: 'user',
       department: 'Communications',
@@ -283,6 +325,7 @@ function createSeedStore(): DataStore {
       id: 'usr-david',
       name: 'David Ochieng',
       email: 'david.ochieng@acme.org',
+      phone: '+256 774 209 815',
       passwordHash: demoPasswordHash,
       role: 'admin',
       department: 'Facilities & Logistics',
@@ -294,6 +337,7 @@ function createSeedStore(): DataStore {
       id: 'usr-amina',
       name: 'Amina Nakato',
       email: 'amina.nakato@acme.org',
+      phone: '+256 782 553 190',
       passwordHash: demoPasswordHash,
       role: 'user',
       department: 'Research & M&E',
@@ -419,9 +463,12 @@ function createSeedStore(): DataStore {
       requesterId: 'usr-samuel',
       requesterName: 'Samuel Kigozi',
       requesterEmail: 'samuel.kigozi@acme.org',
+      requesterPhone: '+256 772 418 920',
       department: 'Field Engineering',
       start: addDaysIsoDate(now, -6),
+      startTime: '08:00',
       end: addDaysIsoDate(now, -1),
+      endTime: '17:00',
       purpose: 'Jinja solar telemetry firmware calibration and data export.',
       status: 'Issued',
       createdAt: addHoursIso(now, -24 * 7),
@@ -437,9 +484,12 @@ function createSeedStore(): DataStore {
       requesterId: 'usr-grace',
       requesterName: 'Grace Namuli',
       requesterEmail: 'grace.namuli@acme.org',
+      requesterPhone: '+256 752 619 402',
       department: 'Communications',
       start: addDaysIsoDate(now, -2),
+      startTime: '08:30',
       end: addDaysIsoDate(now, 2),
+      endTime: '16:30',
       purpose: 'Stakeholder documentary interviews across Wakiso district.',
       status: 'Issued',
       createdAt: addHoursIso(now, -24 * 3),
@@ -455,10 +505,13 @@ function createSeedStore(): DataStore {
       requesterId: 'usr-grace',
       requesterName: 'Grace Namuli',
       requesterEmail: 'grace.namuli@acme.org',
+      requesterPhone: '+256 752 619 402',
       department: 'Communications',
       start: addDaysIsoDate(now, 1),
+      startTime: '08:00',
       end: addDaysIsoDate(now, 4),
-      purpose: 'Annual impact film production at Kampala Innovation Hub.',
+      endTime: '17:00',
+      purpose: 'Annual impact film production at Lubaga Hospital.',
       status: 'Approved',
       createdAt: addHoursIso(now, -32),
       approvedAt: addHoursIso(now, -24),
@@ -472,10 +525,13 @@ function createSeedStore(): DataStore {
       requesterId: 'usr-amina',
       requesterName: 'Amina Nakato',
       requesterEmail: 'amina.nakato@acme.org',
+      requesterPhone: '+256 782 553 190',
       department: 'Research & M&E',
       start: addDaysIsoDate(now, 2),
+      startTime: '07:30',
       end: addDaysIsoDate(now, 5),
-      purpose: 'Remote baseline survey uplink in Karamoja cluster.',
+      endTime: '18:00',
+      purpose: 'Remote baseline survey uplink in outreach cluster.',
       status: 'Pending approval',
       createdAt: addHoursIso(now, -6),
     },
@@ -487,10 +543,13 @@ function createSeedStore(): DataStore {
       requesterId: 'usr-samuel',
       requesterName: 'Samuel Kigozi',
       requesterEmail: 'samuel.kigozi@acme.org',
+      requesterPhone: '+256 772 418 920',
       department: 'Field Engineering',
       start: addDaysIsoDate(now, 3),
-      end: addDaysIsoDate(now, 4),
-      purpose: 'Q4 engineering architecture review workshop.',
+      startTime: '09:00',
+      end: addDaysIsoDate(now, 3),
+      endTime: '13:00',
+      purpose: 'Morning clinical operations briefing & engineering review.',
       status: 'Pending approval',
       createdAt: addHoursIso(now, -3),
     },
@@ -502,11 +561,15 @@ function createSeedStore(): DataStore {
       requesterId: 'usr-amina',
       requesterName: 'Amina Nakato',
       requesterEmail: 'amina.nakato@acme.org',
+      requesterPhone: '+256 782 553 190',
       department: 'Research & M&E',
       start: addDaysIsoDate(now, -16),
+      startTime: '08:00',
       end: addDaysIsoDate(now, -12),
+      endTime: '17:00',
       purpose: 'Household GIS parcel verification in Mbale.',
       status: 'Returned',
+      returnRemarks: 'Tablet screen clean, protective case and charger verified.',
       createdAt: addHoursIso(now, -24 * 17),
       approvedAt: addHoursIso(now, -24 * 17 + 5),
       issuedAt: addHoursIso(now, -24 * 16),
@@ -521,11 +584,15 @@ function createSeedStore(): DataStore {
       requesterId: 'usr-grace',
       requesterName: 'Grace Namuli',
       requesterEmail: 'grace.namuli@acme.org',
+      requesterPhone: '+256 752 619 402',
       department: 'Communications',
       start: addDaysIsoDate(now, -23),
+      startTime: '08:00',
       end: addDaysIsoDate(now, -19),
+      endTime: '17:00',
       purpose: 'Color grading for regional partner showcase.',
       status: 'Returned',
+      returnRemarks: 'Flight case latches intact, USB-C hub cable included.',
       createdAt: addHoursIso(now, -24 * 25),
       approvedAt: addHoursIso(now, -24 * 24 + 8),
       issuedAt: addHoursIso(now, -24 * 23),
@@ -540,11 +607,15 @@ function createSeedStore(): DataStore {
       requesterId: 'usr-samuel',
       requesterName: 'Samuel Kigozi',
       requesterEmail: 'samuel.kigozi@acme.org',
+      requesterPhone: '+256 772 418 920',
       department: 'Field Engineering',
       start: addDaysIsoDate(now, -32),
+      startTime: '08:00',
       end: addDaysIsoDate(now, -28),
-      purpose: 'Backup connectivity for Gulu substation audit.',
+      endTime: '17:00',
+      purpose: 'Backup connectivity for outreach clinic audit.',
       status: 'Returned',
+      returnRemarks: 'DC inverter tested after return; ready for next deployment.',
       createdAt: addHoursIso(now, -24 * 34),
       approvedAt: addHoursIso(now, -24 * 34 + 30),
       issuedAt: addHoursIso(now, -24 * 32),
@@ -559,9 +630,12 @@ function createSeedStore(): DataStore {
       requesterId: 'usr-amina',
       requesterName: 'Amina Nakato',
       requesterEmail: 'amina.nakato@acme.org',
+      requesterPhone: '+256 782 553 190',
       department: 'Research & M&E',
       start: addDaysIsoDate(now, -10),
+      startTime: '09:00',
       end: addDaysIsoDate(now, -8),
+      endTime: '16:00',
       purpose: 'Wetland boundary orthomosaic capture.',
       status: 'Rejected',
       createdAt: addHoursIso(now, -24 * 12),
@@ -867,15 +941,17 @@ export function createApp(options?: { dataDir?: string }): express.Express {
   // Authentication & OTP Activation
   // -------------------------------------------------------------------------
   app.post('/api/auth/register', (req: Request, res: Response) => {
-    const { name, department, email, password } = req.body as Partial<{
+    const { name, department, phone, email, password } = req.body as Partial<{
       name: string;
       department: string;
+      phone: string;
       email: string;
       password: string;
     }>;
 
     const cleanName = typeof name === 'string' ? name.trim() : '';
     const cleanDept = typeof department === 'string' ? department.trim() : '';
+    const cleanPhone = normalizePhone(phone);
     const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
     const cleanPass = typeof password === 'string' ? password : '';
 
@@ -883,6 +959,10 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       res.status(400).json({
         error: 'Provide full name, department, valid work email, and a password of at least 6 characters.',
       });
+      return;
+    }
+    if (cleanPhone && !isValidPhone(cleanPhone)) {
+      res.status(400).json({ error: 'Enter a valid contact phone number (at least 7 digits).' });
       return;
     }
 
@@ -901,6 +981,7 @@ export function createApp(options?: { dataDir?: string }): express.Express {
     if (existing) {
       existing.name = cleanName;
       existing.department = cleanDept;
+      if (cleanPhone) existing.phone = cleanPhone;
       existing.passwordHash = passwordHash;
       existing.status = 'Pending';
       existing.avatarInitials = makeInitials(cleanName);
@@ -911,6 +992,7 @@ export function createApp(options?: { dataDir?: string }): express.Express {
         id: userId,
         name: cleanName,
         email: cleanEmail,
+        phone: cleanPhone || undefined,
         passwordHash,
         role: 'user',
         department: cleanDept,
@@ -1005,16 +1087,22 @@ export function createApp(options?: { dataDir?: string }): express.Express {
   });
 
   app.post('/api/auth/login', (req: Request, res: Response) => {
-    const { email, password, portal } = req.body as Partial<{
+    const { email, password, portal, phone } = req.body as Partial<{
       email: string;
       password: string;
       portal: 'admin' | 'user';
+      phone: string;
     }>;
     const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
     const cleanPassword = typeof password === 'string' ? password : '';
+    const cleanPhone = normalizePhone(phone);
 
     if (!cleanEmail || !cleanPassword) {
       res.status(400).json({ error: 'Email and password are required.' });
+      return;
+    }
+    if (cleanPhone && !isValidPhone(cleanPhone)) {
+      res.status(400).json({ error: 'Enter a valid phone number (at least 7 digits).' });
       return;
     }
 
@@ -1047,6 +1135,10 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       return;
     }
 
+    if (cleanPhone) {
+      user.phone = cleanPhone;
+    }
+
     const session = createSessionForUser(store, user);
     const activePortal = portal || (user.role === 'admin' ? 'admin' : 'user');
     appendAudit(store, {
@@ -1056,7 +1148,7 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       actorEmail: user.email,
       targetType: 'session',
       targetId: user.id,
-      details: `${user.name} signed in to ${activePortal === 'admin' ? 'Admin Portal' : 'User Portal'}.`,
+      details: `${user.name} signed in to ${activePortal === 'admin' ? 'Admin Portal' : 'User Portal'}${user.phone ? ` (${user.phone})` : ''}.`,
     });
 
     repo.save(store);
@@ -1335,10 +1427,12 @@ export function createApp(options?: { dataDir?: string }): express.Express {
   });
 
   app.post('/api/bookings', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-    const { assetId, start, end, purpose, notes } = req.body as Partial<{
+    const { assetId, start, startTime, end, endTime, purpose, notes } = req.body as Partial<{
       assetId: string;
       start: string;
+      startTime: string;
       end: string;
+      endTime: string;
       purpose: string;
       notes: string;
     }>;
@@ -1346,14 +1440,22 @@ export function createApp(options?: { dataDir?: string }): express.Express {
     const cleanAssetId = typeof assetId === 'string' ? assetId.trim() : '';
     const cleanStart = typeof start === 'string' ? start.trim() : '';
     const cleanEnd = typeof end === 'string' ? end.trim() : '';
+    const cleanStartTime =
+      typeof startTime === 'string' && startTime.trim() ? startTime.trim() : '08:00';
+    const cleanEndTime =
+      typeof endTime === 'string' && endTime.trim() ? endTime.trim() : '17:00';
     const cleanPurpose = typeof purpose === 'string' ? purpose.trim() : '';
 
     if (!cleanAssetId || !isValidIsoDate(cleanStart) || !isValidIsoDate(cleanEnd)) {
       res.status(400).json({ error: 'Select an asset and valid start and return dates.' });
       return;
     }
-    if (cleanEnd < cleanStart) {
-      res.status(400).json({ error: 'Return date must be on or after the start date.' });
+    if (!isValidTimeStr(cleanStartTime) || !isValidTimeStr(cleanEndTime)) {
+      res.status(400).json({ error: 'Provide valid start and return times (HH:MM).' });
+      return;
+    }
+    if (toWindowMs(cleanEnd, cleanEndTime, '17:00') <= toWindowMs(cleanStart, cleanStartTime, '08:00')) {
+      res.status(400).json({ error: 'Return date & time must be after the start date & time.' });
       return;
     }
     if (cleanPurpose.length < 3) {
@@ -1377,12 +1479,21 @@ export function createApp(options?: { dataDir?: string }): express.Express {
     const conflict = store.bookings.find(
       (b) =>
         b.assetId === asset.id &&
-        ACTIVE_BOOKING_STATUSES.includes(b.status) &&
-        datesOverlap(cleanStart, cleanEnd, b.start, b.end),
+        CONFIRMED_BOOKING_STATUSES.includes(b.status) &&
+        bookingWindowsOverlap(
+          cleanStart,
+          cleanStartTime,
+          cleanEnd,
+          cleanEndTime,
+          b.start,
+          b.startTime,
+          b.end,
+          b.endTime,
+        ),
     );
     if (conflict) {
       res.status(409).json({
-        error: `Date conflict with ${conflict.id} (${conflict.start} to ${conflict.end}, ${conflict.status}).`,
+        error: `Schedule conflict with ${conflict.id} (${conflict.start} ${conflict.startTime || '08:00'} to ${conflict.end} ${conflict.endTime || '17:00'}, ${conflict.status}).`,
       });
       return;
     }
@@ -1396,9 +1507,12 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       requesterId: req.user!.id,
       requesterName: req.user!.name,
       requesterEmail: req.user!.email,
+      requesterPhone: req.user!.phone,
       department: req.user!.department,
       start: cleanStart,
+      startTime: cleanStartTime,
       end: cleanEnd,
+      endTime: cleanEndTime,
       purpose: cleanPurpose,
       status: 'Pending approval',
       notes: typeof notes === 'string' ? notes.trim() : undefined,
@@ -1409,7 +1523,7 @@ export function createApp(options?: { dataDir?: string }): express.Express {
     store.notifications.unshift({
       id: `ntf-${crypto.randomUUID().slice(0, 8)}`,
       title: 'New booking awaits approval',
-      message: `${req.user!.name} requested ${asset.name} (${booking.id}).`,
+      message: `${req.user!.name} requested ${asset.name} (${booking.id}) for ${cleanStart} ${cleanStartTime}–${cleanEndTime}.`,
       type: 'booking',
       read: false,
       createdAt: booking.createdAt,
@@ -1423,7 +1537,7 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       actorEmail: req.user!.email,
       targetType: 'booking',
       targetId: booking.id,
-      details: `Requested ${asset.name} (${asset.tag}) from ${cleanStart} to ${cleanEnd}.`,
+      details: `Requested ${asset.name} (${asset.tag}) from ${cleanStart} ${cleanStartTime} to ${cleanEnd} ${cleanEndTime}.`,
     });
 
     repo.save(store);
@@ -1432,7 +1546,11 @@ export function createApp(options?: { dataDir?: string }): express.Express {
 
   app.patch('/api/bookings/:id/status', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     const bookingId = String(req.params.id);
-    const { status, notes } = req.body as Partial<{ status: BookingStatus; notes: string }>;
+    const { status, remarks, notes } = req.body as Partial<{
+      status: BookingStatus;
+      remarks: string;
+      notes: string;
+    }>;
 
     const store = repo.load();
     const booking = store.bookings.find((b) => b.id === bookingId);
@@ -1470,18 +1588,52 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       return;
     }
 
+    if (nextStatus === 'Approved') {
+      const conflict = store.bookings.find(
+        (b) =>
+          b.id !== booking.id &&
+          b.assetId === booking.assetId &&
+          CONFIRMED_BOOKING_STATUSES.includes(b.status) &&
+          bookingWindowsOverlap(
+            booking.start,
+            booking.startTime,
+            booking.end,
+            booking.endTime,
+            b.start,
+            b.startTime,
+            b.end,
+            b.endTime,
+          ),
+      );
+      if (conflict) {
+        res.status(409).json({
+          error: `Cannot approve: overlaps ${conflict.id} (${conflict.start} ${conflict.startTime || '08:00'} to ${conflict.end} ${conflict.endTime || '17:00'}, ${conflict.status}).`,
+        });
+        return;
+      }
+    }
+
+    const cleanRemarks =
+      typeof remarks === 'string' && remarks.trim()
+        ? remarks.trim()
+        : typeof notes === 'string' && notes.trim()
+          ? notes.trim()
+          : '';
+
     const previousStatus = booking.status;
     const nowIso = new Date().toISOString();
     booking.status = nextStatus;
     booking.decisionBy = req.user!.name;
-    if (typeof notes === 'string' && notes.trim()) {
-      booking.notes = notes.trim();
-    }
 
-    if (nextStatus === 'Approved') booking.approvedAt = nowIso;
-    if (nextStatus === 'Issued') booking.issuedAt = nowIso;
-    if (nextStatus === 'Returned') booking.returnedAt = nowIso;
-    if (nextStatus === 'Rejected') booking.rejectedAt = nowIso;
+    if (nextStatus === 'Returned') {
+      if (cleanRemarks) booking.returnRemarks = cleanRemarks;
+      booking.returnedAt = nowIso;
+    } else {
+      if (cleanRemarks) booking.notes = cleanRemarks;
+      if (nextStatus === 'Approved') booking.approvedAt = nowIso;
+      if (nextStatus === 'Issued') booking.issuedAt = nowIso;
+      if (nextStatus === 'Rejected') booking.rejectedAt = nowIso;
+    }
 
     const asset = store.assets.find((a) => a.id === booking.assetId);
     if (asset) {
@@ -1492,7 +1644,7 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       id: `ntf-${crypto.randomUUID().slice(0, 8)}`,
       userId: booking.requesterId,
       title: `Booking ${nextStatus.toLowerCase()}`,
-      message: `${booking.assetName} (${booking.id}) updated to ${nextStatus} by ${req.user!.name}.`,
+      message: `${booking.assetName} (${booking.id}) updated to ${nextStatus} by ${req.user!.name}${cleanRemarks ? ` — "${cleanRemarks}"` : '.'}`,
       type: nextStatus === 'Returned' ? 'return' : 'approval',
       read: false,
       createdAt: nowIso,
@@ -1506,7 +1658,7 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       actorEmail: req.user!.email,
       targetType: 'booking',
       targetId: booking.id,
-      details: `Changed ${booking.id} (${booking.assetTag}) from ${previousStatus} to ${nextStatus}.`,
+      details: `Changed ${booking.id} (${booking.assetTag}) from ${previousStatus} to ${nextStatus}${cleanRemarks ? ` · Remarks: ${cleanRemarks}` : '.'}`,
     });
 
     repo.save(store);

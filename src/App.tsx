@@ -175,9 +175,13 @@ export default function App() {
     if (session) await loadWorkspaceData(session.user);
   };
 
-  const handleUpdateBookingStatus = async (id: string, status: BookingStatus) => {
+  const handleUpdateBookingStatus = async (
+    id: string,
+    status: BookingStatus,
+    remarks?: string,
+  ) => {
     try {
-      await api.bookings.updateStatus(id, status);
+      await api.bookings.updateStatus(id, status, remarks);
       pushToast(`Booking ${id} marked ${status}.`);
       if (session) await loadWorkspaceData(session.user);
     } catch (err) {
@@ -707,6 +711,7 @@ export default function App() {
       {showBookingModal && (
         <BookingModal
           assets={assets}
+          bookings={bookings}
           initialAssetId={bookingModalAssetId}
           onClose={() => setShowBookingModal(false)}
           onCreate={handleCreateBooking}

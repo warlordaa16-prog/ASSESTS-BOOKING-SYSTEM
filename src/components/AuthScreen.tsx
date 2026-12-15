@@ -7,6 +7,7 @@ import {
   KeyRound,
   Lock,
   Mail,
+  Phone,
   ShieldCheck,
   User as UserIcon,
 } from 'lucide-react';
@@ -25,6 +26,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const [portal, setPortal] = useState<PortalType>('user');
   const [tab, setTab] = useState<AuthTab>('login');
   const [email, setEmail] = useState('samuel.kigozi@acme.org');
+  const [phone, setPhone] = useState('+256 772 418 920');
   const [password, setPassword] = useState('demo-password');
   const [showPassword, setShowPassword] = useState(false);
   const [name, setName] = useState('');
@@ -37,8 +39,11 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const [loading, setLoading] = useState(false);
 
   const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const phoneDigits = phone.replace(/\D/g, '');
+  const phoneValid =
+    /^[\d+\s()-]{7,24}$/.test(phone.trim()) && phoneDigits.length >= 7 && phoneDigits.length <= 15;
   const passwordValid = password.length >= 6;
-  const loginReady = emailValid && passwordValid;
+  const loginReady = emailValid && passwordValid && (portal === 'admin' || phoneValid);
 
   const switchPortal = (nextPortal: PortalType) => {
     setPortal(nextPortal);
@@ -50,6 +55,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       setPassword('demo-password');
     } else {
       setEmail('samuel.kigozi@acme.org');
+      setPhone('+256 772 418 920');
       setPassword('demo-password');
     }
   };
@@ -58,9 +64,18 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
     e.preventDefault();
     setError(null);
     setSuccessMsg(null);
+    if (portal === 'user' && !phoneValid) {
+      setError('Enter a valid contact phone number (at least 7 digits).');
+      return;
+    }
     setLoading(true);
     try {
-      const session = await api.auth.login(email, password, portal);
+      const session = await api.auth.login(
+        email,
+        password,
+        portal,
+        portal === 'user' ? phone : undefined,
+      );
       onAuthenticated(session);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to sign in right now.');
@@ -78,6 +93,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       const res = await api.auth.register({
         name,
         department,
+        phone: phoneValid ? phone.trim() : undefined,
         email,
         password,
       });
@@ -211,6 +227,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                 setError(null);
                 setSuccessMsg(null);
                 setEmail('');
+                setPhone('');
                 setPassword('');
               }}
             >
@@ -264,6 +281,35 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                 </div>
               </div>
 
+              {portal === 'user' && (
+                <div className="af-field">
+                  <label className="af-label" htmlFor="login-phone">
+                    Phone number
+                  </label>
+                  <div className={`af-input-shell ${phoneValid ? 'valid' : ''}`}>
+                    <span className="af-input-leading">
+                      <Phone size={16} />
+                    </span>
+                    <input
+                      id="login-phone"
+                      type="tel"
+                      className="af-input"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="+256 772 418 920"
+                      required
+                    />
+                    {phoneValid && (
+                      <span className="af-input-trailing">
+                        <span className="af-valid-check" aria-label="Valid phone number">
+                          <Check size={13} strokeWidth={3} />
+                        </span>
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div className="af-field">
                 <div className="af-field-label-row">
                   <label className="af-label" htmlFor="login-password">
@@ -273,9 +319,12 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                     type="button"
                     className="af-inline-action"
                     onClick={() => {
-                      setEmail(
-                        portal === 'admin' ? 'maya.okello@acme.org' : 'samuel.kigozi@acme.org',
-                      );
+                      if (portal === 'admin') {
+                        setEmail('maya.okello@acme.org');
+                      } else {
+                        setEmail('samuel.kigozi@acme.org');
+                        setPhone('+256 772 418 920');
+                      }
                       setPassword('demo-password');
                       setError(null);
                     }}
@@ -358,6 +407,26 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                   placeholder="e.g. Diagnostics & Imaging"
                   required
                 />
+              </div>
+
+              <div className="af-field">
+                <label className="af-label" htmlFor="reg-phone">
+                  Phone number
+                </label>
+                <div className={`af-input-shell ${phoneValid ? 'valid' : ''}`}>
+                  <span className="af-input-leading">
+                    <Phone size={16} />
+                  </span>
+                  <input
+                    id="reg-phone"
+                    type="tel"
+                    className="af-input"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+256 772 000 000"
+                    required
+                  />
+                </div>
               </div>
 
               <div className="af-field">
