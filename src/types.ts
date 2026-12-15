@@ -124,11 +124,14 @@ export interface ReportSummary {
   byCategory: Array<{ category: string; count: number }>;
 }
 
+export type PortalType = 'user' | 'admin';
+
 export interface AuthSession {
   token: string;
   user: User;
   expiresAt: string;
   mode: 'api' | 'local';
+  portal: PortalType;
 }
 
 export interface RegisterPayload {

@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Download, Plus, Search } from 'lucide-react';
-import type { Booking, BookingStatus, User } from '../types';
+import type { Booking, BookingStatus, PortalType, User } from '../types';
 import { bookingBadgeClass, isBookingOverdue } from './AssetIcons';
 
 interface BookingsProps {
   bookings: Booking[];
   currentUser: User;
+  portal?: PortalType;
   initialStatusFilter?: string;
   initialDateFilter?: 'all' | 'month' | 'overdue';
   onOpenNewBooking: () => void;
@@ -20,6 +21,7 @@ function escapeCsvCell(value: string): string {
 export function Bookings({
   bookings,
   currentUser,
+  portal = 'admin',
   initialStatusFilter = 'all',
   initialDateFilter = 'all',
   onOpenNewBooking,
@@ -41,8 +43,12 @@ export function Bookings({
   const now = new Date();
   const todayIso = now.toISOString().slice(0, 10);
   const currentMonth = now.toISOString().slice(0, 7);
+  const isUserPortal = portal === 'user';
+  const portalBookings = isUserPortal
+    ? bookings.filter((b) => b.requesterId === currentUser.id)
+    : bookings;
 
-  const filtered = bookings.filter((b) => {
+  const filtered = portalBookings.filter((b) => {
     const q = search.trim().toLowerCase();
     const matchesSearch =
       !q ||
@@ -124,9 +130,11 @@ export function Bookings({
     <>
       <div className="af-page-header">
         <div>
-          <h1 className="af-page-title">Bookings</h1>
+          <h1 className="af-page-title">{isUserPortal ? 'My Bookings' : 'All Bookings'}</h1>
           <p className="af-page-subtitle">
-            Manage approvals, physical checkouts, active loans, and equipment returns.
+            {isUserPortal
+              ? 'Track your equipment requests, approved pickups, and returns.'
+              : 'Manage approvals, physical checkouts, active loans, and equipment returns.'}
           </p>
         </div>
 
@@ -189,7 +197,7 @@ export function Bookings({
           </div>
 
           <div className="af-cell-sub tabular-nums">
-            Showing {filtered.length} of {bookings.length} bookings
+            Showing {filtered.length} of {portalBookings.length} bookings
           </div>
         </div>
 

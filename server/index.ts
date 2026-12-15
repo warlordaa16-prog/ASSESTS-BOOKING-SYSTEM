@@ -1005,7 +1005,11 @@ export function createApp(options?: { dataDir?: string }): express.Express {
   });
 
   app.post('/api/auth/login', (req: Request, res: Response) => {
-    const { email, password } = req.body as Partial<{ email: string; password: string }>;
+    const { email, password, portal } = req.body as Partial<{
+      email: string;
+      password: string;
+      portal: 'admin' | 'user';
+    }>;
     const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
     const cleanPassword = typeof password === 'string' ? password : '';
 
@@ -1030,7 +1034,21 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       return;
     }
 
+    if (portal === 'admin' && user.role !== 'admin') {
+      res.status(403).json({
+        error: 'This account does not have Admin Portal access. Sign in through the User Portal.',
+      });
+      return;
+    }
+    if (portal === 'user' && user.role !== 'user') {
+      res.status(403).json({
+        error: 'Administrator accounts must sign in through the Admin Portal.',
+      });
+      return;
+    }
+
     const session = createSessionForUser(store, user);
+    const activePortal = portal || (user.role === 'admin' ? 'admin' : 'user');
     appendAudit(store, {
       action: 'user.login',
       actorId: user.id,
@@ -1038,7 +1056,7 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       actorEmail: user.email,
       targetType: 'session',
       targetId: user.id,
-      details: `${user.name} signed in to AssetFlow.`,
+      details: `${user.name} signed in to ${activePortal === 'admin' ? 'Admin Portal' : 'User Portal'}.`,
     });
 
     repo.save(store);
@@ -1046,6 +1064,7 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       token: session.token,
       expiresAt: session.expiresAt,
       user: sanitizeUser(user),
+      portal: activePortal,
     });
   });
 

@@ -5,9 +5,11 @@ import { OrgLogo } from './AssetIcons';
 export function SettingsPage({
   currentUser,
   mode,
+  portal,
 }: {
   currentUser: User;
   mode: 'api' | 'local';
+  portal: 'user' | 'admin';
 }) {
   return (
     <>
@@ -15,7 +17,7 @@ export function SettingsPage({
         <div>
           <h1 className="af-page-title">Account & Workspace Settings</h1>
           <p className="af-page-subtitle">
-            Review your active operator profile, workspace location, and data persistence mode.
+            Review your active operator profile, portal tier, and data persistence mode.
           </p>
         </div>
       </div>
@@ -41,6 +43,10 @@ export function SettingsPage({
               </div>
             </div>
 
+            <div className="af-attention-card">
+              <span>Active Portal</span>
+              <strong>{portal === 'admin' ? 'Admin Portal' : 'User Portal'}</strong>
+            </div>
             <div className="af-attention-card">
               <span>Department</span>
               <strong>{currentUser.department}</strong>

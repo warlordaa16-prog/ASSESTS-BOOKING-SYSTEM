@@ -1,7 +1,17 @@
 import { useState, type FormEvent } from 'react';
-import { Check, CheckCircle2, Eye, EyeOff, KeyRound, Lock, Mail } from 'lucide-react';
+import {
+  Check,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Lock,
+  Mail,
+  ShieldCheck,
+  User as UserIcon,
+} from 'lucide-react';
 import { api, ApiError } from '../services/mockApi';
-import type { AuthSession } from '../types';
+import type { AuthSession, PortalType } from '../types';
 import { OrgLogo } from './AssetIcons';
 
 interface AuthScreenProps {
@@ -11,8 +21,9 @@ interface AuthScreenProps {
 type AuthTab = 'login' | 'register' | 'otp';
 
 export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
+  const [portal, setPortal] = useState<PortalType>('user');
   const [tab, setTab] = useState<AuthTab>('login');
-  const [email, setEmail] = useState('maya.okello@acme.org');
+  const [email, setEmail] = useState('samuel.kigozi@acme.org');
   const [password, setPassword] = useState('demo-password');
   const [showPassword, setShowPassword] = useState(false);
   const [name, setName] = useState('');
@@ -20,6 +31,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const [otpEmail, setOtpEmail] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -27,12 +39,27 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const passwordValid = password.length >= 6;
   const loginReady = emailValid && passwordValid;
 
+  const switchPortal = (nextPortal: PortalType) => {
+    setPortal(nextPortal);
+    setTab('login');
+    setError(null);
+    setSuccessMsg(null);
+    if (nextPortal === 'admin') {
+      setEmail('maya.okello@acme.org');
+      setPassword('demo-password');
+    } else {
+      setEmail('samuel.kigozi@acme.org');
+      setPassword('demo-password');
+    }
+  };
+
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    setSuccessMsg(null);
     setLoading(true);
     try {
-      const session = await api.auth.login(email, password);
+      const session = await api.auth.login(email, password, portal);
       onAuthenticated(session);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to sign in right now.');
@@ -41,22 +68,10 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
     }
   };
 
-  const handleDemoLogin = async () => {
-    setError(null);
-    setLoading(true);
-    try {
-      const session = await api.auth.loginDemo();
-      onAuthenticated(session);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Unable to open demo account.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const handleRegister = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    setSuccessMsg(null);
     setLoading(true);
     try {
       const res = await api.auth.register({
@@ -81,8 +96,19 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
     setError(null);
     setLoading(true);
     try {
-      const session = await api.auth.activate(otpEmail || email, otpCode);
-      onAuthenticated(session);
+      const activatedEmail = otpEmail || email;
+      await api.auth.activate(activatedEmail, otpCode);
+      // Log out the temporary activation token so the newly verified user signs in explicitly
+      await api.auth.logout();
+      setPortal('user');
+      setTab('login');
+      setEmail(activatedEmail);
+      setPassword('');
+      setDevOtpHint(null);
+      setOtpCode('');
+      setSuccessMsg(
+        `Account activated for ${activatedEmail}. Enter your password below to sign in to the User Portal.`,
+      );
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Activation failed.');
     } finally {
@@ -106,24 +132,55 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
           <span className="af-auth-brand-label">Uganda Martyrs Lubaga Hospital</span>
         </div>
 
-        <div>
-          <h2 style={{ fontSize: '1.35rem', fontWeight: 700 }}>
+        <div className="af-portal-switcher" role="group" aria-label="Select portal">
+          <button
+            type="button"
+            className={`af-portal-btn ${portal === 'user' ? 'active-user' : ''}`}
+            onClick={() => switchPortal('user')}
+          >
+            <UserIcon size={15} />
+            <span>User Portal</span>
+          </button>
+
+          <button
+            type="button"
+            className={`af-portal-btn ${portal === 'admin' ? 'active-admin' : ''}`}
+            onClick={() => switchPortal('admin')}
+          >
+            <ShieldCheck size={15} />
+            <span>Admin Portal</span>
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span className={`af-portal-mode-tag ${portal}`}>
+            {portal === 'admin'
+              ? 'Admin Portal · Restricted Control'
+              : 'User Portal · Staff & Requesters'}
+          </span>
+
+          <h2 style={{ fontSize: '1.35rem', fontWeight: 700, marginTop: 2 }}>
             {tab === 'otp'
-              ? 'Verify account'
+              ? 'Verify staff account'
               : tab === 'register'
-                ? 'Create account'
-                : 'Welcome back'}
+                ? 'Create user account'
+                : portal === 'admin'
+                  ? 'Administrator sign in'
+                  : 'Staff sign in'}
           </h2>
-          <p className="af-cell-sub" style={{ fontSize: '0.85rem', marginTop: 4 }}>
+
+          <p className="af-cell-sub" style={{ fontSize: '0.85rem', marginTop: 0 }}>
             {tab === 'otp'
               ? `Enter the 6-digit activation code sent for ${otpEmail || email}.`
               : tab === 'register'
-                ? 'Register with your work email to receive an activation OTP.'
-                : 'Sign in to manage bookings, inventory checkouts, and operational SLA.'}
+                ? 'Create a staff account to request equipment and track your bookings.'
+                : portal === 'admin'
+                  ? 'Sign in with an administrator account to approve requests, manage inventory, and audit logs.'
+                  : 'Sign in with your staff account to reserve equipment and manage your loans.'}
           </p>
         </div>
 
-        {tab !== 'otp' && (
+        {portal === 'user' && tab !== 'otp' && (
           <div className="af-auth-tabs" role="tablist">
             <button
               type="button"
@@ -145,12 +202,20 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
               onClick={() => {
                 setTab('register');
                 setError(null);
+                setSuccessMsg(null);
                 setEmail('');
                 setPassword('');
               }}
             >
               Create account
             </button>
+          </div>
+        )}
+
+        {successMsg && (
+          <div className="af-alert af-alert-info" role="status">
+            <CheckCircle2 size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+            <span>{successMsg}</span>
           </div>
         )}
 
@@ -165,7 +230,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
             <form className="af-auth-form" onSubmit={handleLogin}>
               <div className="af-field">
                 <label className="af-label" htmlFor="login-email">
-                  Work email
+                  {portal === 'admin' ? 'Administrator email' : 'Staff work email'}
                 </label>
                 <div className={`af-input-shell ${emailValid ? 'valid' : ''}`}>
                   <span className="af-input-leading">
@@ -177,7 +242,9 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                     className="af-input"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="maya.okello@acme.org"
+                    placeholder={
+                      portal === 'admin' ? 'maya.okello@acme.org' : 'samuel.kigozi@acme.org'
+                    }
                     required
                   />
                   {emailValid && (
@@ -199,12 +266,14 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                     type="button"
                     className="af-inline-action"
                     onClick={() => {
-                      setEmail('maya.okello@acme.org');
+                      setEmail(
+                        portal === 'admin' ? 'maya.okello@acme.org' : 'samuel.kigozi@acme.org',
+                      );
                       setPassword('demo-password');
                       setError(null);
                     }}
                   >
-                    Fill demo
+                    {portal === 'admin' ? 'Fill demo admin' : 'Fill demo user'}
                   </button>
                 </div>
 
@@ -240,49 +309,18 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                   className={`af-submit-pill ${loginReady ? 'ready' : ''}`}
                   disabled={loading}
                 >
-                  {loading ? 'Signing in...' : 'Sign in'}
+                  {loading
+                    ? 'Signing in...'
+                    : portal === 'admin'
+                      ? 'Sign in to Admin Portal'
+                      : 'Sign in to User Portal'}
                 </button>
               </div>
             </form>
-
-            <div className="af-kbd-hints">
-              <span className="af-kbd">Tab</span>
-              <span>focuses</span>
-              <span>·</span>
-              <span className="af-kbd">Enter</span>
-              <span>sends</span>
-            </div>
-
-            <button
-              type="button"
-              className="af-btn af-btn-secondary"
-              style={{ width: '100%' }}
-              onClick={handleDemoLogin}
-              disabled={loading}
-            >
-              <CheckCircle2 size={16} style={{ color: 'var(--teal)' }} />
-              <span>Continue with seeded demo account</span>
-            </button>
-
-            <div className="af-auth-footer-link">
-              New here?{' '}
-              <button
-                type="button"
-                className="af-inline-action"
-                onClick={() => {
-                  setTab('register');
-                  setError(null);
-                  setEmail('');
-                  setPassword('');
-                }}
-              >
-                Create account
-              </button>
-            </div>
           </>
         )}
 
-        {tab === 'register' && (
+        {portal === 'user' && tab === 'register' && (
           <>
             <form className="af-auth-form" onSubmit={handleRegister}>
               <div className="af-field">
@@ -302,7 +340,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
 
               <div className="af-field">
                 <label className="af-label" htmlFor="reg-dept">
-                  Department
+                  Department / Ward
                 </label>
                 <input
                   id="reg-dept"
@@ -310,7 +348,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                   className="af-input"
                   value={department}
                   onChange={(e) => setDepartment(e.target.value)}
-                  placeholder="e.g. Field Engineering"
+                  placeholder="e.g. Diagnostics & Imaging"
                   required
                 />
               </div>
@@ -378,7 +416,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
             </form>
 
             <div className="af-auth-footer-link">
-              Already verified?{' '}
+              Already have an account?{' '}
               <button
                 type="button"
                 className="af-inline-action"
@@ -427,7 +465,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                 className={`af-submit-pill ${otpCode.length === 6 ? 'ready' : ''}`}
                 disabled={loading}
               >
-                {loading ? 'Activating...' : 'Activate account'}
+                {loading ? 'Activating...' : 'Verify & continue to sign in'}
               </button>
             </div>
 

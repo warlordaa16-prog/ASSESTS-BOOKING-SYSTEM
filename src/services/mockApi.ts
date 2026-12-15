@@ -9,6 +9,7 @@ import type {
   CreateAssetPayload,
   CreateBookingPayload,
   InviteUserPayload,
+  PortalType,
   RegisterPayload,
   RegisterResponse,
   ReportSummary,
@@ -686,7 +687,7 @@ export const api = {
   },
 
   auth: {
-    async login(email: string, password: string): Promise<AuthSession> {
+    async login(email: string, password: string, portal: PortalType = 'user'): Promise<AuthSession> {
       const cleanEmail = email.trim().toLowerCase();
       if (!cleanEmail || !password) {
         throw new ApiError('Work email and password are required.', 400);
@@ -697,13 +698,14 @@ export const api = {
           const res = await fetch(`${API_BASE}/api/auth/login`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email: cleanEmail, password }),
+            body: JSON.stringify({ email: cleanEmail, password, portal }),
           });
           const data = (await res.json().catch(() => ({}))) as {
             error?: string;
             token?: string;
             expiresAt?: string;
             user?: User;
+            portal?: PortalType;
           };
           if (!res.ok) {
             throw new ApiError(data.error || 'Unable to sign in.', res.status);
@@ -714,6 +716,7 @@ export const api = {
               user: data.user,
               expiresAt: data.expiresAt,
               mode: 'api',
+              portal: data.portal || portal,
             };
             return memorySession;
           }
@@ -733,6 +736,15 @@ export const api = {
       if (user.status === 'Inactive') {
         throw new ApiError('This account has been deactivated by an administrator.', 403);
       }
+      if (portal === 'admin' && user.role !== 'admin') {
+        throw new ApiError(
+          'This account does not have Admin Portal access. Sign in through the User Portal.',
+          403,
+        );
+      }
+      if (portal === 'user' && user.role !== 'user') {
+        throw new ApiError('Administrator accounts must sign in through the Admin Portal.', 403);
+      }
 
       const publicUser = stripPassword(user);
       store.auditEvents.unshift({
@@ -743,7 +755,7 @@ export const api = {
         actorEmail: publicUser.email,
         targetType: 'session',
         targetId: publicUser.id,
-        details: `${publicUser.name} signed in to AssetFlow.`,
+        details: `${publicUser.name} signed in to ${portal === 'admin' ? 'Admin Portal' : 'User Portal'}.`,
         createdAt: new Date().toISOString(),
       });
       saveLocalStore(store);
@@ -753,12 +765,16 @@ export const api = {
         user: publicUser,
         expiresAt: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
         mode: 'local',
+        portal,
       };
       return memorySession;
     },
 
-    async loginDemo(): Promise<AuthSession> {
-      return api.auth.login('maya.okello@acme.org', 'demo-password');
+    async loginDemo(portal: PortalType = 'admin'): Promise<AuthSession> {
+      if (portal === 'admin') {
+        return api.auth.login('maya.okello@acme.org', 'demo-password', 'admin');
+      }
+      return api.auth.login('samuel.kigozi@acme.org', 'demo-password', 'user');
     },
 
     async register(payload: RegisterPayload): Promise<RegisterResponse> {
@@ -872,6 +888,7 @@ export const api = {
               user: data.user,
               expiresAt: data.expiresAt,
               mode: 'api',
+              portal: data.user.role === 'admin' ? 'admin' : 'user',
             };
             return memorySession;
           }
@@ -921,6 +938,7 @@ export const api = {
         user: publicUser,
         expiresAt: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
         mode: 'local',
+        portal: publicUser.role === 'admin' ? 'admin' : 'user',
       };
       return memorySession;
     },

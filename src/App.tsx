@@ -106,12 +106,13 @@ export default function App() {
     async (activeUser: User) => {
       setLoadingWorkspace(true);
       try {
+        const isAdmin = activeUser.role === 'admin';
         const [assetsList, bookingsList, usersList, notifList, auditList] = await Promise.all([
           api.assets.list(),
           api.bookings.list(),
-          api.users.list(),
+          isAdmin ? api.users.list() : Promise.resolve([]),
           api.notifications.list(),
-          activeUser.role === 'admin' ? api.auditEvents.list() : Promise.resolve([]),
+          isAdmin ? api.auditEvents.list() : Promise.resolve([]),
         ]);
         setAssets(assetsList);
         setBookings(bookingsList);
@@ -248,7 +249,11 @@ export default function App() {
   }
 
   const currentUser = session.user;
-  const pendingCount = bookings.filter((b) => b.status === 'Pending approval').length;
+  const activePortal = session.portal;
+  const isAdminPortal = activePortal === 'admin' && currentUser.role === 'admin';
+  const pendingCount = (
+    isAdminPortal ? bookings : bookings.filter((b) => b.requesterId === currentUser.id)
+  ).filter((b) => b.status === 'Pending approval').length;
   const unreadNotifCount = notifications.filter((n) => !n.read).length;
 
   return (
@@ -269,7 +274,9 @@ export default function App() {
           </div>
 
           <div className="af-nav-group">
-            <div className="af-nav-label">Workspace</div>
+            <div className="af-nav-label">
+              {isAdminPortal ? 'Admin Portal' : 'User Portal'}
+            </div>
             <nav className="af-nav-list">
               <button
                 type="button"
@@ -278,7 +285,7 @@ export default function App() {
               >
                 <span className="af-nav-item-left">
                   <LayoutDashboard size={17} />
-                  <span>Overview</span>
+                  <span>{isAdminPortal ? 'Overview' : 'My Dashboard'}</span>
                 </span>
               </button>
 
@@ -289,7 +296,7 @@ export default function App() {
               >
                 <span className="af-nav-item-left">
                   <CalendarClock size={17} />
-                  <span>Bookings</span>
+                  <span>{isAdminPortal ? 'All Bookings' : 'My Bookings'}</span>
                 </span>
                 {pendingCount > 0 && <span className="af-nav-badge">{pendingCount}</span>}
               </button>
@@ -301,38 +308,40 @@ export default function App() {
               >
                 <span className="af-nav-item-left">
                   <Boxes size={17} />
-                  <span>Asset Library</span>
+                  <span>{isAdminPortal ? 'Asset Library' : 'Asset Catalog'}</span>
                 </span>
               </button>
 
-              <button
-                type="button"
-                className={`af-nav-item ${activeTab === 'reports' ? 'active' : ''}`}
-                onClick={() => navigateTo('reports')}
-              >
-                <span className="af-nav-item-left">
-                  <BarChart3 size={17} />
-                  <span>Operational Insights</span>
-                </span>
-              </button>
+              {isAdminPortal && (
+                <button
+                  type="button"
+                  className={`af-nav-item ${activeTab === 'reports' ? 'active' : ''}`}
+                  onClick={() => navigateTo('reports')}
+                >
+                  <span className="af-nav-item-left">
+                    <BarChart3 size={17} />
+                    <span>Operational Insights</span>
+                  </span>
+                </button>
+              )}
             </nav>
           </div>
 
-          <div className="af-nav-group">
-            <div className="af-nav-label">Manage</div>
-            <nav className="af-nav-list">
-              <button
-                type="button"
-                className={`af-nav-item ${activeTab === 'users' ? 'active' : ''}`}
-                onClick={() => navigateTo('users')}
-              >
-                <span className="af-nav-item-left">
-                  <Users size={17} />
-                  <span>People & access</span>
-                </span>
-              </button>
+          {isAdminPortal && (
+            <div className="af-nav-group">
+              <div className="af-nav-label">Manage</div>
+              <nav className="af-nav-list">
+                <button
+                  type="button"
+                  className={`af-nav-item ${activeTab === 'users' ? 'active' : ''}`}
+                  onClick={() => navigateTo('users')}
+                >
+                  <span className="af-nav-item-left">
+                    <Users size={17} />
+                    <span>People & access</span>
+                  </span>
+                </button>
 
-              {currentUser.role === 'admin' && (
                 <button
                   type="button"
                   className={`af-nav-item ${activeTab === 'audit' ? 'active' : ''}`}
@@ -343,9 +352,9 @@ export default function App() {
                     <span>Audit log</span>
                   </span>
                 </button>
-              )}
-            </nav>
-          </div>
+              </nav>
+            </div>
+          )}
         </div>
 
         <div className="af-sidebar-footer">
@@ -386,7 +395,7 @@ export default function App() {
             </button>
 
             <div className="af-breadcrumb">
-              <span>Uganda Martyrs Lubaga Hospital</span>
+              <span>{isAdminPortal ? 'Admin Portal' : 'User Portal'}</span>
               <span aria-hidden="true">/</span>
               <strong>{TAB_LABELS[activeTab]}</strong>
             </div>
@@ -550,6 +559,7 @@ export default function App() {
               {activeTab === 'overview' && (
                 <Overview
                   currentUser={currentUser}
+                  portal={activePortal}
                   assets={assets}
                   bookings={bookings}
                   notifications={notifications}
@@ -566,6 +576,7 @@ export default function App() {
                 <Bookings
                   bookings={bookings}
                   currentUser={currentUser}
+                  portal={activePortal}
                   initialStatusFilter={bookingStatusPreset}
                   initialDateFilter={bookingDatePreset}
                   onOpenNewBooking={() => {
@@ -590,9 +601,9 @@ export default function App() {
                 />
               )}
 
-              {activeTab === 'reports' && <Reports bookings={bookings} />}
+              {activeTab === 'reports' && isAdminPortal && <Reports bookings={bookings} />}
 
-              {activeTab === 'users' && (
+              {activeTab === 'users' && isAdminPortal && (
                 <UsersPage
                   users={users}
                   currentUser={currentUser}
@@ -601,12 +612,12 @@ export default function App() {
                 />
               )}
 
-              {activeTab === 'audit' && currentUser.role === 'admin' && (
+              {activeTab === 'audit' && isAdminPortal && (
                 <AuditLogPage events={auditEvents} />
               )}
 
               {activeTab === 'settings' && (
-                <SettingsPage currentUser={currentUser} mode={session.mode} />
+                <SettingsPage currentUser={currentUser} mode={session.mode} portal={activePortal} />
               )}
 
               {activeTab === 'help' && <HelpPage onNavigate={(tab) => navigateTo(tab)} />}

@@ -8,11 +8,12 @@ import {
   PackageCheck,
   Plus,
 } from 'lucide-react';
-import type { AppNotification, Asset, Booking, User } from '../types';
+import type { AppNotification, Asset, Booking, PortalType, User } from '../types';
 import { bookingBadgeClass, formatRelativeDate, isBookingOverdue } from './AssetIcons';
 
 interface OverviewProps {
   currentUser: User;
+  portal: PortalType;
   assets: Asset[];
   bookings: Booking[];
   notifications: AppNotification[];
@@ -23,6 +24,7 @@ interface OverviewProps {
 
 export function Overview({
   currentUser,
+  portal,
   assets,
   bookings,
   notifications,
@@ -39,10 +41,15 @@ export function Overview({
     year: 'numeric',
   });
 
-  const pendingBookings = bookings.filter((b) => b.status === 'Pending approval');
-  const issuedBookings = bookings.filter((b) => b.status === 'Issued');
-  const overdueBookings = bookings.filter((b) => isBookingOverdue(b, todayIso));
-  const returnedBookings = bookings.filter((b) => b.status === 'Returned');
+  const isAdminPortal = portal === 'admin';
+  const scopedBookings = isAdminPortal
+    ? bookings
+    : bookings.filter((b) => b.requesterId === currentUser.id);
+
+  const pendingBookings = scopedBookings.filter((b) => b.status === 'Pending approval');
+  const issuedBookings = scopedBookings.filter((b) => b.status === 'Issued');
+  const overdueBookings = scopedBookings.filter((b) => isBookingOverdue(b, todayIso));
+  const returnedBookings = scopedBookings.filter((b) => b.status === 'Returned');
   const onTimeReturned = returnedBookings.filter(
     (b) => !b.returnedAt || b.returnedAt.slice(0, 10) <= b.end,
   );
@@ -53,18 +60,21 @@ export function Overview({
   const availableAssetsCount = assets.filter((a) => a.status === 'Available').length;
   const unreadNotifications = notifications.filter((n) => !n.read);
 
-  const recentBookings = bookings.slice(0, 5);
+  const recentBookings = scopedBookings.slice(0, 5);
   const firstName = currentUser.name.split(' ')[0] || currentUser.name;
 
   return (
     <>
       <div className="af-page-header">
         <div>
-          <div className="af-eyebrow">{formattedDate}</div>
+          <div className="af-eyebrow">
+            {formattedDate} · {isAdminPortal ? 'Admin Portal' : 'User Portal'}
+          </div>
           <h1 className="af-page-title">Welcome back, {firstName}</h1>
           <p className="af-page-subtitle">
-            {currentUser.department} · Live overview across {assets.length} tracked assets and{' '}
-            {bookings.length} reservations.
+            {isAdminPortal
+              ? `${currentUser.department} · Hospital-wide overview across ${assets.length} tracked assets and ${bookings.length} reservations.`
+              : `${currentUser.department} · ${availableAssetsCount} equipment units available and ${scopedBookings.length} personal reservations.`}
           </p>
         </div>
 
@@ -74,7 +84,7 @@ export function Overview({
             className="af-btn af-btn-secondary"
             onClick={() => onNavigate('assets')}
           >
-            Browse inventory
+            {isAdminPortal ? 'Browse inventory' : 'Browse catalog'}
           </button>
           <button type="button" className="af-btn af-btn-teal" onClick={onNewBooking}>
             <Plus size={16} />
@@ -86,33 +96,49 @@ export function Overview({
       <section className="af-kpi-grid" aria-label="Operational metrics">
         <article className="af-kpi-card">
           <div className="af-kpi-top">
-            <span className="af-kpi-label">Total assets</span>
+            <span className="af-kpi-label">
+              {isAdminPortal ? 'Total assets' : 'Available equipment'}
+            </span>
             <span className="af-kpi-icon">
               <Boxes size={17} />
             </span>
           </div>
-          <div className="af-kpi-value">{assets.length}</div>
+          <div className="af-kpi-value">
+            {isAdminPortal ? assets.length : availableAssetsCount}
+          </div>
           <div className="af-kpi-foot">
-            <strong className="tabular-nums">{availableAssetsCount}</strong> available right now
+            {isAdminPortal ? (
+              <>
+                <strong className="tabular-nums">{availableAssetsCount}</strong> available right now
+              </>
+            ) : (
+              <>
+                Out of <strong className="tabular-nums">{assets.length}</strong> hospital assets
+              </>
+            )}
           </div>
         </article>
 
         <article className="af-kpi-card">
           <div className="af-kpi-top">
-            <span className="af-kpi-label">Pending approval</span>
+            <span className="af-kpi-label">
+              {isAdminPortal ? 'Pending approval' : 'My pending requests'}
+            </span>
             <span className="af-kpi-icon">
               <Clock size={17} />
             </span>
           </div>
           <div className="af-kpi-value">{pendingBookings.length}</div>
           <div className="af-kpi-foot">
-            {pendingBookings.length > 0 ? 'Awaiting admin review' : 'Approval queue clear'}
+            {pendingBookings.length > 0 ? 'Awaiting admin review' : 'No pending requests'}
           </div>
         </article>
 
         <article className="af-kpi-card">
           <div className="af-kpi-top">
-            <span className="af-kpi-label">Currently issued</span>
+            <span className="af-kpi-label">
+              {isAdminPortal ? 'Currently issued' : 'My active loans'}
+            </span>
             <span className="af-kpi-icon">
               <PackageCheck size={17} />
             </span>
@@ -126,15 +152,27 @@ export function Overview({
 
         <article className="af-kpi-card">
           <div className="af-kpi-top">
-            <span className="af-kpi-label">On-time return rate</span>
+            <span className="af-kpi-label">
+              {isAdminPortal ? 'On-time return rate' : 'My returned items'}
+            </span>
             <span className="af-kpi-icon">
               <CheckCircle2 size={17} />
             </span>
           </div>
-          <div className="af-kpi-value">{onTimeRate}%</div>
+          <div className="af-kpi-value">
+            {isAdminPortal ? `${onTimeRate}%` : returnedBookings.length}
+          </div>
           <div className="af-kpi-foot">
-            Based on <span className="tabular-nums">{returnedBookings.length}</span> completed
-            returns
+            {isAdminPortal ? (
+              <>
+                Based on <span className="tabular-nums">{returnedBookings.length}</span> completed
+                returns
+              </>
+            ) : (
+              <>
+                <span className="tabular-nums">{onTimeRate}%</span> returned on schedule
+              </>
+            )}
           </div>
         </article>
       </section>
@@ -143,15 +181,21 @@ export function Overview({
         <article className="af-card">
           <div className="af-card-header">
             <div>
-              <h2 className="af-card-title">Recent booking activity</h2>
-              <p className="af-card-subtitle">Latest reservation requests, checkouts, and returns</p>
+              <h2 className="af-card-title">
+                {isAdminPortal ? 'Recent booking activity' : 'My recent bookings'}
+              </h2>
+              <p className="af-card-subtitle">
+                {isAdminPortal
+                  ? 'Latest reservation requests, checkouts, and returns'
+                  : 'Your latest equipment reservations and custody status'}
+              </p>
             </div>
             <button
               type="button"
               className="af-btn af-btn-secondary af-btn-sm"
               onClick={() => onNavigate('bookings')}
             >
-              <span>View all</span>
+              <span>{isAdminPortal ? 'View all' : 'View my bookings'}</span>
               <ArrowRight size={14} />
             </button>
           </div>
@@ -185,7 +229,9 @@ export function Overview({
         <article className="af-card">
           <div className="af-card-header">
             <div>
-              <h2 className="af-card-title">Needs attention</h2>
+              <h2 className="af-card-title">
+                {isAdminPortal ? 'Needs attention' : 'My action items'}
+              </h2>
               <p className="af-card-subtitle">Queue items, overdue equipment, and alerts</p>
             </div>
           </div>
@@ -194,17 +240,22 @@ export function Overview({
             <div className="af-attention-card">
               <div>
                 <div className="af-cell-title">
-                  <span className="tabular-nums">{pendingBookings.length}</span> pending approval
+                  <span className="tabular-nums">{pendingBookings.length}</span> pending{' '}
+                  {isAdminPortal ? 'approval' : 'request'}
                   {pendingBookings.length === 1 ? '' : 's'}
                 </div>
-                <div className="af-cell-sub">Review and authorize upcoming asset requests</div>
+                <div className="af-cell-sub">
+                  {isAdminPortal
+                    ? 'Review and authorize upcoming asset requests'
+                    : 'Requests awaiting administrator review'}
+                </div>
               </div>
               <button
                 type="button"
                 className="af-btn af-btn-secondary af-btn-sm"
                 onClick={() => onNavigate('bookings', 'pending')}
               >
-                Review
+                {isAdminPortal ? 'Review' : 'View'}
               </button>
             </div>
 
