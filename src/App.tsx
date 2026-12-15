@@ -200,7 +200,7 @@ export default function App() {
 
   const handleInviteUser = async (payload: InviteUserPayload) => {
     const invited = await api.users.invite(payload);
-    pushToast(`Invited ${invited.name} to AssetFlow.`);
+    pushToast(`Invited ${invited.name} to Uganda Martyrs Lubaga Hospital.`);
     if (session) await loadWorkspaceData(session.user);
   };
 
@@ -263,8 +263,8 @@ export default function App() {
           <div className="af-brand">
             <OrgLogo size={40} />
             <div>
-              <div className="af-brand-name">AssetFlow</div>
-              <div className="af-brand-sub">Lubaga Hospital · Kampala</div>
+              <div className="af-brand-name">Uganda Martyrs</div>
+              <div className="af-brand-sub">Lubaga Hospital</div>
             </div>
           </div>
 
@@ -386,7 +386,7 @@ export default function App() {
             </button>
 
             <div className="af-breadcrumb">
-              <span>AssetFlow</span>
+              <span>Uganda Martyrs Lubaga Hospital</span>
               <span aria-hidden="true">/</span>
               <strong>{TAB_LABELS[activeTab]}</strong>
             </div>
@@ -544,7 +544,7 @@ export default function App() {
 
         <main className="af-content">
           {loadingWorkspace && assets.length === 0 ? (
-            <div className="af-card af-card-body">Loading AssetFlow workspace...</div>
+            <div className="af-card af-card-body">Loading Uganda Martyrs Lubaga Hospital workspace...</div>
           ) : (
             <>
               {activeTab === 'overview' && (

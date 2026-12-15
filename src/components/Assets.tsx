@@ -259,7 +259,7 @@ export function Assets({
                 <h2 id="add-asset-title" className="af-card-title">
                   Add inventory asset
                 </h2>
-                <p className="af-card-subtitle">Register new trackable equipment in AssetFlow</p>
+                <p className="af-card-subtitle">Register new trackable equipment for Uganda Martyrs Lubaga Hospital</p>
               </div>
               <button
                 type="button"

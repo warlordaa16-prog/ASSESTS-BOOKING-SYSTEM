@@ -69,7 +69,7 @@ export function SettingsPage({
                 <OrgLogo size={32} />
                 <span>Operations Hub</span>
               </span>
-              <strong>Lubaga Hospital · Kampala HQ</strong>
+              <strong>Uganda Martyrs Lubaga Hospital</strong>
             </div>
             <div className="af-attention-card">
               <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -99,7 +99,7 @@ export function HelpPage({ onNavigate }: { onNavigate: (tab: 'bookings' | 'asset
         <div>
           <h1 className="af-page-title">Help centre</h1>
           <p className="af-page-subtitle">
-            Quick-start guide for Kampala Operations equipment reservations, checkouts, and returns.
+            Quick-start guide for Uganda Martyrs Lubaga Hospital equipment reservations, checkouts, and returns.
           </p>
         </div>
       </div>

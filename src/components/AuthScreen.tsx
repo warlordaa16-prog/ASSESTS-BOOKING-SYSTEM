@@ -93,17 +93,17 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   return (
     <div className="af-auth-page">
       <div className="af-auth-hero-head">
-        <div className="af-auth-kicker">Kampala Operations · Ledger</div>
+        <div className="af-auth-kicker">Uganda Martyrs</div>
         <h1 className="af-auth-headline">
-          Asset
-          <span>Flow</span>
+          Lubaga
+          <span>Hospital</span>
         </h1>
       </div>
 
       <div className="af-auth-card">
         <div className="af-auth-brand-row">
           <OrgLogo size={36} />
-          <span className="af-auth-brand-label">Lubaga Hospital · AssetFlow</span>
+          <span className="af-auth-brand-label">Uganda Martyrs Lubaga Hospital</span>
         </div>
 
         <div>
@@ -443,10 +443,6 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
             </button>
           </form>
         )}
-      </div>
-
-      <div className="af-auth-caption">
-        Conflict-checked reservations · 5-stage custody lifecycle · Full audit trail
       </div>
     </div>
   );

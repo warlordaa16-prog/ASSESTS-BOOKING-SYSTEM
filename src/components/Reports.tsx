@@ -32,7 +32,7 @@ export function Reports({ bookings }: ReportsProps) {
     if (!summary) return;
     const payload = {
       generatedAt: new Date().toISOString(),
-      workspace: 'AssetFlow Kampala Operations',
+      workspace: 'Uganda Martyrs Lubaga Hospital',
       ...summary,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
