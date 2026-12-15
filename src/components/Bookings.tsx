@@ -201,7 +201,7 @@ export function Bookings({
           </div>
         </div>
 
-        <div className="af-table-wrap">
+        <div className="af-table-wrap af-desktop-only-table">
           {filtered.length === 0 ? (
             <div className="af-empty">
               <p style={{ margin: 0, fontWeight: 600, color: 'var(--ink)' }}>
@@ -332,6 +332,126 @@ export function Bookings({
                 })}
               </tbody>
             </table>
+          )}
+        </div>
+
+        <div className="af-mobile-card-list">
+          {filtered.length === 0 ? (
+            <div className="af-empty">
+              <p style={{ margin: 0, fontWeight: 600, color: 'var(--ink)' }}>
+                No matching bookings found
+              </p>
+              <p style={{ margin: 0, fontSize: '0.875rem' }}>
+                Adjust your filters or submit a new asset reservation.
+              </p>
+            </div>
+          ) : (
+            filtered.map((booking) => {
+              const overdue = isBookingOverdue(booking, todayIso);
+              const canReturn = isAdmin || booking.requesterId === currentUser.id;
+              const isBusy = busyId === booking.id;
+
+              return (
+                <article key={booking.id} className="af-mobile-record-card">
+                  <div className="af-mobile-record-top">
+                    <div>
+                      <div className="af-cell-title">{booking.assetName}</div>
+                      <div className="af-cell-sub tabular-nums">
+                        {booking.id} · {booking.assetTag}
+                      </div>
+                    </div>
+                    <span className={`af-badge ${bookingBadgeClass(booking.status)}`}>
+                      {booking.status}
+                    </span>
+                  </div>
+
+                  <div className="af-cell-sub" style={{ color: 'var(--ink-secondary)', marginTop: 0 }}>
+                    {booking.purpose}
+                  </div>
+
+                  <div className="af-mobile-record-meta">
+                    <span>
+                      {booking.requesterName} · {booking.department}
+                    </span>
+                    <span className="tabular-nums">
+                      {booking.start} to {booking.end}
+                    </span>
+                  </div>
+
+                  {overdue && (
+                    <div className="af-cell-sub" style={{ color: '#f87171', fontWeight: 600 }}>
+                      Overdue return
+                    </div>
+                  )}
+
+                  <div className="af-mobile-record-actions">
+                    {booking.status === 'Pending approval' && isAdmin && (
+                      <>
+                        <button
+                          type="button"
+                          className="af-btn af-btn-teal af-btn-touch"
+                          disabled={isBusy}
+                          onClick={() => handleAction(booking.id, 'Approved')}
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          className="af-btn af-btn-danger af-btn-touch"
+                          disabled={isBusy}
+                          onClick={() => handleAction(booking.id, 'Rejected')}
+                        >
+                          Reject
+                        </button>
+                      </>
+                    )}
+
+                    {booking.status === 'Approved' && isAdmin && (
+                      <>
+                        <button
+                          type="button"
+                          className="af-btn af-btn-primary af-btn-touch"
+                          disabled={isBusy}
+                          onClick={() => handleAction(booking.id, 'Issued')}
+                        >
+                          Issue asset
+                        </button>
+                        <button
+                          type="button"
+                          className="af-btn af-btn-danger af-btn-touch"
+                          disabled={isBusy}
+                          onClick={() => handleAction(booking.id, 'Rejected')}
+                        >
+                          Reject
+                        </button>
+                      </>
+                    )}
+
+                    {booking.status === 'Issued' && canReturn && (
+                      <button
+                        type="button"
+                        className="af-btn af-btn-secondary af-btn-touch"
+                        disabled={isBusy}
+                        onClick={() => handleAction(booking.id, 'Returned')}
+                      >
+                        Mark returned
+                      </button>
+                    )}
+
+                    {(booking.status === 'Returned' ||
+                      booking.status === 'Rejected' ||
+                      (!isAdmin &&
+                        (booking.status === 'Pending approval' ||
+                          booking.status === 'Approved')) ||
+                      (booking.status === 'Issued' && !canReturn)) && (
+                      <span className="af-cell-sub">
+                        {booking.decisionBy ? `Processed by ${booking.decisionBy}` : 'Awaiting admin review'}
+                      </span>
+                    )}
+                  </div>
+                </article>
+              );
+            })
           )}
         </div>
       </section>

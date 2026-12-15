@@ -13,6 +13,7 @@ import {
 import { api, ApiError } from '../services/mockApi';
 import type { AuthSession, PortalType } from '../types';
 import { OrgLogo } from './AssetIcons';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface AuthScreenProps {
   onAuthenticated: (session: AuthSession) => void;
@@ -127,9 +128,15 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       </div>
 
       <div className="af-auth-card">
-        <div className="af-auth-brand-row">
-          <OrgLogo size={36} />
-          <span className="af-auth-brand-label">Uganda Martyrs Lubaga Hospital</span>
+        <div
+          className="af-auth-brand-row"
+          style={{ justifyContent: 'space-between', width: '100%' }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+            <OrgLogo size={36} />
+            <span className="af-auth-brand-label">Uganda Martyrs Lubaga Hospital</span>
+          </span>
+          <PWAInstallButton compact />
         </div>
 
         <div className="af-portal-switcher" role="group" aria-label="Select portal">

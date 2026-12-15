@@ -1,6 +1,7 @@
-import { BookOpen, CheckCircle2, Shield } from 'lucide-react';
+import { BookOpen, CheckCircle2, Shield, Smartphone } from 'lucide-react';
 import type { User } from '../types';
 import { OrgLogo } from './AssetIcons';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export function SettingsPage({
   currentUser,
@@ -65,8 +66,8 @@ export function SettingsPage({
         <article className="af-card">
           <div className="af-card-header">
             <div>
-              <h2 className="af-card-title">Workspace configuration</h2>
-              <p className="af-card-subtitle">Regional hub and API connection details</p>
+              <h2 className="af-card-title">Workspace & App Access</h2>
+              <p className="af-card-subtitle">Hospital hub, transport mode, and mobile install</p>
             </div>
           </div>
           <div className="af-card-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -83,6 +84,18 @@ export function SettingsPage({
                 <span>Data Transport</span>
               </span>
               <strong>{mode === 'api' ? 'Express REST API' : 'Seeded Preview Store'}</strong>
+            </div>
+            <div className="af-attention-card">
+              <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Smartphone size={16} />
+                <span>Mobile & Desktop App</span>
+              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <PWAInstallButton />
+                <span className="af-cell-sub" style={{ marginTop: 0 }}>
+                  PWA Ready
+                </span>
+              </div>
             </div>
             <div className="af-alert af-alert-info">
               <CheckCircle2 size={16} style={{ flexShrink: 0, marginTop: 2 }} />

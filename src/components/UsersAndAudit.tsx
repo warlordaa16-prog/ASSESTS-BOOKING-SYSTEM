@@ -93,7 +93,7 @@ export function UsersPage({ users, currentUser, onInviteUser, onUpdateUser }: Us
           </div>
         </div>
 
-        <div className="af-table-wrap" style={{ overflow: 'visible' }}>
+        <div className="af-table-wrap af-desktop-only-table" style={{ overflow: 'visible' }}>
           <table className="af-table">
             <thead>
               <tr>
@@ -173,6 +173,58 @@ export function UsersPage({ users, currentUser, onInviteUser, onUpdateUser }: Us
               ))}
             </tbody>
           </table>
+        </div>
+
+        <div className="af-mobile-card-list">
+          {filtered.map((user) => (
+            <article key={user.id} className="af-mobile-record-card">
+              <div className="af-mobile-record-top">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <div className="af-avatar">{user.avatarInitials}</div>
+                  <div>
+                    <div className="af-cell-title">
+                      {user.name}
+                      {user.id === currentUser.id ? ' (You)' : ''}
+                    </div>
+                    <div className="af-cell-sub">{user.email}</div>
+                  </div>
+                </div>
+                <span className={`af-badge ${userBadgeClass(user.status)}`}>{user.status}</span>
+              </div>
+
+              <div className="af-mobile-record-meta">
+                <span>{user.department}</span>
+                <span style={{ textTransform: 'capitalize', fontWeight: 600 }}>{user.role}</span>
+              </div>
+
+              {isAdmin && (
+                <div className="af-mobile-record-actions">
+                  <button
+                    type="button"
+                    className="af-btn af-btn-secondary af-btn-touch"
+                    onClick={async () => {
+                      await onUpdateUser(user.id, {
+                        role: user.role === 'admin' ? 'user' : 'admin',
+                      });
+                    }}
+                  >
+                    {user.role === 'admin' ? 'Set standard user' : 'Promote admin'}
+                  </button>
+                  <button
+                    type="button"
+                    className={`af-btn af-btn-touch ${user.status === 'Active' ? 'af-btn-danger' : 'af-btn-teal'}`}
+                    onClick={async () => {
+                      await onUpdateUser(user.id, {
+                        status: user.status === 'Active' ? 'Inactive' : 'Active',
+                      });
+                    }}
+                  >
+                    {user.status === 'Active' ? 'Deactivate' : 'Activate'}
+                  </button>
+                </div>
+              )}
+            </article>
+          ))}
         </div>
       </section>
 

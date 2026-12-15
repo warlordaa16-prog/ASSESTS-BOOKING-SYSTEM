@@ -21,7 +21,9 @@ import { formatRelativeDate, OrgLogo } from './components/AssetIcons';
 import { AuthScreen } from './components/AuthScreen';
 import { BookingModal } from './components/BookingModal';
 import { Bookings } from './components/Bookings';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { Overview } from './components/Overview';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { Reports } from './components/Reports';
 import { AuditLogPage, UsersPage } from './components/UsersAndAudit';
 import { HelpPage, SettingsPage } from './components/WorkspacePanels';
@@ -239,12 +241,15 @@ export default function App() {
 
   if (!session) {
     return (
-      <AuthScreen
-        onAuthenticated={(newSession) => {
-          setSession(newSession);
-          pushToast(`Signed in as ${newSession.user.name}.`);
-        }}
-      />
+      <>
+        <OfflineIndicator />
+        <AuthScreen
+          onAuthenticated={(newSession) => {
+            setSession(newSession);
+            pushToast(`Signed in as ${newSession.user.name}.`);
+          }}
+        />
+      </>
     );
   }
 
@@ -383,6 +388,7 @@ export default function App() {
       </aside>
 
       <div className="af-main">
+        <OfflineIndicator />
         <header className="af-topbar">
           <div className="af-topbar-left">
             <button
@@ -402,16 +408,18 @@ export default function App() {
           </div>
 
           <div className="af-topbar-right">
+            <PWAInstallButton compact />
+
             <button
               type="button"
-              className="af-btn af-btn-teal af-btn-sm"
+              className="af-btn af-btn-teal af-btn-sm af-new-booking-btn"
               onClick={() => {
                 setBookingModalAssetId(undefined);
                 setShowBookingModal(true);
               }}
             >
               <Plus size={15} />
-              <span>New booking</span>
+              <span className="af-new-booking-label">New booking</span>
             </button>
 
             <div className="af-popover-anchor">
@@ -625,6 +633,76 @@ export default function App() {
           )}
         </main>
       </div>
+
+      <nav className="af-mobile-bottom-nav" aria-label="Mobile quick navigation">
+        <button
+          type="button"
+          className={`af-bottom-tab ${activeTab === 'overview' ? 'active' : ''}`}
+          onClick={() => navigateTo('overview')}
+        >
+          <LayoutDashboard size={19} />
+          <span>Home</span>
+        </button>
+
+        <button
+          type="button"
+          className={`af-bottom-tab ${activeTab === 'bookings' ? 'active' : ''}`}
+          onClick={() => navigateTo('bookings')}
+        >
+          <span className="af-bottom-tab-icon-wrap">
+            <CalendarClock size={19} />
+            {pendingCount > 0 && <span className="af-bottom-tab-badge">{pendingCount}</span>}
+          </span>
+          <span>Bookings</span>
+        </button>
+
+        <button
+          type="button"
+          className={`af-bottom-tab ${activeTab === 'assets' ? 'active' : ''}`}
+          onClick={() => navigateTo('assets')}
+        >
+          <Boxes size={19} />
+          <span>{isAdminPortal ? 'Assets' : 'Catalog'}</span>
+        </button>
+
+        {isAdminPortal ? (
+          <>
+            <button
+              type="button"
+              className={`af-bottom-tab ${activeTab === 'reports' ? 'active' : ''}`}
+              onClick={() => navigateTo('reports')}
+            >
+              <BarChart3 size={19} />
+              <span>Insights</span>
+            </button>
+
+            <button
+              type="button"
+              className={`af-bottom-tab ${
+                activeTab === 'users' ||
+                activeTab === 'audit' ||
+                activeTab === 'settings' ||
+                activeTab === 'help'
+                  ? 'active'
+                  : ''
+              }`}
+              onClick={() => setMobileNavOpen(true)}
+            >
+              <Menu size={19} />
+              <span>More</span>
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className={`af-bottom-tab ${activeTab === 'settings' ? 'active' : ''}`}
+            onClick={() => navigateTo('settings')}
+          >
+            <Settings size={19} />
+            <span>Settings</span>
+          </button>
+        )}
+      </nav>
 
       {showBookingModal && (
         <BookingModal

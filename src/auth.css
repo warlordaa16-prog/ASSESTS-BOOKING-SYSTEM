@@ -379,8 +379,19 @@
 }
 
 @media (max-width: 560px) {
+  .af-auth-page {
+    padding: calc(20px + env(safe-area-inset-top)) 14px calc(24px + env(safe-area-inset-bottom));
+    gap: 18px;
+  }
+
   .af-auth-card {
-    padding: 22px 18px;
+    padding: 20px 16px;
     border-radius: 22px;
+  }
+
+  .af-portal-btn,
+  .af-auth-tab,
+  .af-submit-pill {
+    min-height: 44px;
   }
 }
