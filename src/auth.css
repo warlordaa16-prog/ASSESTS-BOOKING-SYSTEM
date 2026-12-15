@@ -1,16 +1,10 @@
 .af-auth-page {
   min-height: 100vh;
-  background-color: #061006;
+  background-color: #0b0811;
   background-image:
-    radial-gradient(ellipse 68% 42% at 50% 0%, rgba(100, 240, 52, 0.16), transparent 68%),
-    radial-gradient(ellipse 75% 44% at 50% 100%, rgba(86, 204, 38, 0.24), transparent 70%),
-    repeating-linear-gradient(
-      90deg,
-      rgba(145, 210, 82, 0.032) 0px,
-      rgba(145, 210, 82, 0.032) 1px,
-      transparent 1px,
-      transparent 14px
-    );
+    radial-gradient(ellipse 64% 50% at 15% 16%, rgba(74, 32, 98, 0.34), transparent 70%),
+    radial-gradient(ellipse 72% 58% at 86% 78%, rgba(232, 88, 22, 0.34), transparent 72%),
+    radial-gradient(ellipse 58% 42% at 50% 100%, rgba(145, 48, 12, 0.24), transparent 72%);
   color: #ffffff;
   display: flex;
   flex-direction: column;
@@ -33,7 +27,7 @@
   font-weight: 600;
   letter-spacing: 0.22em;
   text-transform: uppercase;
-  color: #88a876;
+  color: #b79c8f;
 }
 
 .af-auth-headline {
@@ -48,7 +42,7 @@
 .af-auth-headline span {
   display: block;
   color: var(--teal);
-  text-shadow: 0 0 28px rgba(100, 240, 52, 0.26);
+  text-shadow: 0 0 28px rgba(255, 119, 44, 0.28);
 }
 
 .af-auth-card {
@@ -56,16 +50,16 @@
   max-width: 460px;
   background: linear-gradient(
     162deg,
-    rgba(74, 102, 28, 0.72) 0%,
-    rgba(30, 44, 16, 0.9) 46%,
-    rgba(13, 19, 13, 0.96) 100%
+    rgba(92, 40, 18, 0.56) 0%,
+    rgba(28, 17, 25, 0.92) 48%,
+    rgba(13, 10, 18, 0.97) 100%
   );
-  border: 1px solid rgba(154, 214, 86, 0.24);
+  border: 1px solid rgba(255, 162, 108, 0.24);
   border-radius: 26px;
   padding: 28px 28px 24px;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    0 28px 70px rgba(0, 0, 0, 0.65);
+    0 28px 70px rgba(0, 0, 0, 0.68);
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -84,7 +78,7 @@
   border: 1.5px solid var(--teal);
   display: grid;
   place-items: center;
-  box-shadow: 0 0 12px rgba(100, 240, 52, 0.35);
+  box-shadow: 0 0 12px rgba(255, 119, 44, 0.35);
 }
 
 .af-auth-ring-dot {
@@ -99,7 +93,7 @@
   font-weight: 600;
   letter-spacing: 0.2em;
   text-transform: uppercase;
-  color: #b7c9aa;
+  color: #d4c5bc;
 }
 
 .af-portal-switcher {
@@ -108,8 +102,8 @@
   gap: 8px;
   padding: 5px;
   border-radius: 14px;
-  background: rgba(5, 11, 5, 0.84);
-  border: 1px solid rgba(145, 205, 86, 0.22);
+  background: rgba(11, 8, 17, 0.86);
+  border: 1px solid rgba(255, 162, 108, 0.22);
 }
 
 .af-portal-btn {
@@ -122,7 +116,7 @@
   border-radius: 10px;
   border: 1px solid transparent;
   background: transparent;
-  color: #8fa685;
+  color: #a8968e;
   font-size: 0.84rem;
   font-weight: 600;
   cursor: pointer;
@@ -135,17 +129,17 @@
 }
 
 .af-portal-btn.active-user {
-  background: linear-gradient(180deg, rgba(100, 240, 52, 0.2) 0%, rgba(56, 112, 22, 0.34) 100%);
-  border-color: rgba(100, 240, 52, 0.45);
+  background: linear-gradient(180deg, rgba(255, 119, 44, 0.24) 0%, rgba(168, 56, 16, 0.34) 100%);
+  border-color: rgba(255, 119, 44, 0.5);
   color: #ffffff;
-  box-shadow: 0 0 18px rgba(100, 240, 52, 0.16);
+  box-shadow: 0 0 18px rgba(255, 119, 44, 0.18);
 }
 
 .af-portal-btn.active-admin {
-  background: linear-gradient(180deg, rgba(245, 185, 66, 0.22) 0%, rgba(120, 78, 16, 0.35) 100%);
-  border-color: rgba(245, 185, 66, 0.52);
+  background: linear-gradient(180deg, rgba(251, 191, 36, 0.22) 0%, rgba(120, 78, 16, 0.35) 100%);
+  border-color: rgba(251, 191, 36, 0.52);
   color: #fef3c7;
-  box-shadow: 0 0 18px rgba(245, 185, 66, 0.16);
+  box-shadow: 0 0 18px rgba(251, 191, 36, 0.16);
 }
 
 .af-portal-mode-tag {
@@ -161,15 +155,15 @@
 }
 
 .af-portal-mode-tag.user {
-  background: rgba(100, 240, 52, 0.12);
-  color: #86f95c;
-  border: 1px solid rgba(100, 240, 52, 0.3);
+  background: rgba(255, 119, 44, 0.14);
+  color: #ffb284;
+  border: 1px solid rgba(255, 119, 44, 0.34);
 }
 
 .af-portal-mode-tag.admin {
-  background: rgba(245, 185, 66, 0.14);
-  color: #fcd34d;
-  border: 1px solid rgba(245, 185, 66, 0.35);
+  background: rgba(251, 191, 36, 0.14);
+  color: #fde68a;
+  border: 1px solid rgba(251, 191, 36, 0.35);
 }
 
 .af-auth-tabs {
@@ -177,8 +171,8 @@
   grid-template-columns: repeat(2, 1fr);
   padding: 4px;
   border-radius: 999px;
-  background: rgba(6, 12, 6, 0.72);
-  border: 1px solid rgba(145, 205, 86, 0.2);
+  background: rgba(11, 8, 17, 0.74);
+  border: 1px solid rgba(255, 162, 108, 0.22);
   gap: 4px;
 }
 
@@ -187,7 +181,7 @@
   border: 1px solid transparent;
   border-radius: 999px;
   background: transparent;
-  color: #93aa87;
+  color: #a8968e;
   font-size: 0.84rem;
   font-weight: 600;
   cursor: pointer;
@@ -195,8 +189,8 @@
 }
 
 .af-auth-tab.active {
-  background: rgba(100, 240, 52, 0.16);
-  border-color: rgba(100, 240, 52, 0.34);
+  background: rgba(255, 119, 44, 0.2);
+  border-color: rgba(255, 119, 44, 0.38);
   color: #ffffff;
 }
 
@@ -237,20 +231,20 @@
   height: 46px;
   padding-left: 40px;
   padding-right: 42px;
-  background: rgba(7, 13, 7, 0.86);
-  border: 1px solid rgba(132, 204, 22, 0.26);
+  background: rgba(11, 8, 17, 0.86);
+  border: 1px solid rgba(255, 162, 108, 0.26);
   border-radius: 12px;
-  color: #f3f8f0;
+  color: #faf7f5;
 }
 
 .af-input-shell.valid .af-input {
-  border-color: rgba(100, 240, 52, 0.7);
+  border-color: rgba(255, 119, 44, 0.72);
 }
 
 .af-input-leading {
   position: absolute;
   left: 13px;
-  color: #849a7a;
+  color: #9b887f;
   pointer-events: none;
   display: inline-flex;
 }
@@ -268,7 +262,7 @@
   height: 22px;
   border-radius: 50%;
   background: var(--teal);
-  color: #061305;
+  color: #ffffff;
   display: grid;
   place-items: center;
 }
@@ -276,7 +270,7 @@
 .af-eye-btn {
   border: none;
   background: transparent;
-  color: #8ea684;
+  color: #a8968e;
   cursor: pointer;
   padding: 4px;
   display: inline-flex;
@@ -289,8 +283,8 @@
 .af-submit-well {
   padding: 12px 16px;
   border-radius: 999px;
-  background: rgba(6, 13, 6, 0.84);
-  border: 1px solid rgba(100, 240, 52, 0.22);
+  background: rgba(11, 8, 17, 0.86);
+  border: 1px solid rgba(255, 119, 44, 0.24);
   display: flex;
   justify-content: center;
   align-items: center;
@@ -302,8 +296,8 @@
   height: 44px;
   padding: 0 24px;
   border-radius: 999px;
-  border: 1px solid rgba(168, 255, 130, 0.45);
-  background: linear-gradient(180deg, #4b5c46 0%, #2c3528 100%);
+  border: 1px solid rgba(255, 178, 128, 0.42);
+  background: linear-gradient(180deg, #523228 0%, #2b1a18 100%);
   color: #ffffff;
   font-size: 0.9rem;
   font-weight: 600;
@@ -312,20 +306,20 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  box-shadow: 0 0 24px rgba(100, 240, 52, 0.34);
+  box-shadow: 0 0 24px rgba(255, 119, 44, 0.28);
   transition: transform 150ms ease, box-shadow 150ms ease, background 150ms ease;
 }
 
 .af-submit-pill.ready {
-  background: linear-gradient(180deg, #6cf33d 0%, #45c41c 100%);
-  color: #061305;
-  border-color: rgba(188, 255, 155, 0.75);
-  box-shadow: 0 0 28px rgba(100, 240, 52, 0.48);
+  background: linear-gradient(180deg, #ff7a33 0%, #d0440c 100%);
+  color: #ffffff;
+  border-color: rgba(255, 198, 158, 0.7);
+  box-shadow: 0 0 28px rgba(255, 119, 44, 0.45);
 }
 
 .af-submit-pill:hover:not(:disabled) {
   transform: translateY(-1px);
-  box-shadow: 0 0 32px rgba(100, 240, 52, 0.52);
+  box-shadow: 0 0 32px rgba(255, 119, 44, 0.52);
 }
 
 .af-submit-pill:disabled {
@@ -340,7 +334,7 @@
   gap: 8px;
   flex-wrap: wrap;
   font-size: 0.75rem;
-  color: #84997c;
+  color: #9b887f;
 }
 
 .af-kbd {
@@ -348,17 +342,17 @@
   border-radius: 5px;
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  color: #d6e4cf;
+  color: #e4d6ce;
   font-size: 0.7rem;
   font-weight: 600;
 }
 
 .af-auth-footer-link {
-  border-top: 1px solid rgba(145, 205, 86, 0.14);
+  border-top: 1px solid rgba(255, 162, 108, 0.16);
   padding-top: 14px;
   text-align: center;
   font-size: 0.84rem;
-  color: #9cb291;
+  color: #b7a49b;
 }
 
 .af-otp-input {
@@ -374,7 +368,7 @@
   font-size: 0.7rem;
   letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: #678757;
+  color: #9b7a68;
   text-align: center;
 }
 

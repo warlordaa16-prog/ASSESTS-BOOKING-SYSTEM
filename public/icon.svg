@@ -1,23 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <radialGradient id="bgGrad" cx="50%" cy="22%" r="78%">
-      <stop offset="0%" stop-color="#1d3514" />
-      <stop offset="55%" stop-color="#0b170b" />
-      <stop offset="100%" stop-color="#061006" />
+    <radialGradient id="bgGrad" cx="72%" cy="68%" r="78%">
+      <stop offset="0%" stop-color="#6c2a10" />
+      <stop offset="52%" stop-color="#191022" />
+      <stop offset="100%" stop-color="#0b0811" />
     </radialGradient>
-    <linearGradient id="limeGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#8cf968" />
-      <stop offset="100%" stop-color="#48ca1e" />
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ff934f" />
+      <stop offset="100%" stop-color="#d0440c" />
     </linearGradient>
   </defs>
   <rect width="512" height="512" rx="112" fill="url(#bgGrad)" />
-  <rect x="18" y="18" width="476" height="476" rx="98" fill="none" stroke="rgba(100,240,52,0.28)" stroke-width="6" />
-  <circle cx="256" cy="256" r="164" fill="rgba(100,240,52,0.08)" stroke="url(#limeGrad)" stroke-width="18" />
-  <circle cx="256" cy="256" r="118" fill="none" stroke="rgba(168,255,130,0.28)" stroke-width="4" stroke-dasharray="14 10" />
+  <rect x="18" y="18" width="476" height="476" rx="98" fill="none" stroke="rgba(255,119,44,0.34)" stroke-width="6" />
+  <circle cx="256" cy="256" r="164" fill="rgba(255,119,44,0.09)" stroke="url(#accentGrad)" stroke-width="18" />
+  <circle cx="256" cy="256" r="118" fill="none" stroke="rgba(255,178,128,0.32)" stroke-width="4" stroke-dasharray="14 10" />
   <path
     d="M224 166 C224 156 232 148 242 148 L270 148 C280 148 288 156 288 166 L288 224 L346 224 C356 224 364 232 364 242 L364 270 C364 280 356 288 346 288 L288 288 L288 346 C288 356 280 364 270 364 L242 364 C232 364 224 356 224 346 L224 288 L166 288 C156 288 148 280 148 270 L148 242 C148 232 156 224 166 224 L224 224 Z"
-    fill="url(#limeGrad)"
+    fill="url(#accentGrad)"
   />
-  <circle cx="256" cy="256" r="22" fill="#061006" />
-  <circle cx="256" cy="256" r="10" fill="#8cf968" />
+  <circle cx="256" cy="256" r="22" fill="#0b0811" />
+  <circle cx="256" cy="256" r="10" fill="#ff934f" />
 </svg>
