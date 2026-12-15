@@ -505,6 +505,7 @@ function createInitialLocalStore(): LocalStore {
       },
       {
         id: 'ntf-4',
+        userId: 'usr-grace',
         title: 'Booking approved',
         message: 'Sony FX3 Cinema Camera Kit (BK-2410) was approved for Grace Namuli.',
         type: 'approval',
@@ -522,7 +523,7 @@ function createInitialLocalStore(): LocalStore {
         actorEmail: 'samuel.kigozi@acme.org',
         targetType: 'booking',
         targetId: 'BK-2412',
-        details: 'Requested Epson EB-L530U Laser Projector for Q4 engineering architecture review workshop.',
+        details: 'Requested Epson EB-L530U Laser Projector for Morning clinical operations briefing & engineering review.',
         createdAt: addHoursIso(now, -3),
       },
       {
@@ -533,7 +534,7 @@ function createInitialLocalStore(): LocalStore {
         actorEmail: 'amina.nakato@acme.org',
         targetType: 'booking',
         targetId: 'BK-2411',
-        details: 'Requested Starlink Flat High-Performance Kit for Karamoja survey uplink.',
+        details: 'Requested Starlink Flat High-Performance Kit for Remote baseline survey uplink in outreach cluster.',
         createdAt: addHoursIso(now, -6),
       },
       {
@@ -577,7 +578,13 @@ function loadLocalStore(): LocalStore {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      return JSON.parse(raw) as LocalStore;
+      const parsed = JSON.parse(raw) as LocalStore;
+      const ntf4 = parsed.notifications?.find((n) => n.id === 'ntf-4');
+      if (ntf4 && !ntf4.userId) {
+        ntf4.userId = 'usr-grace';
+        saveLocalStore(parsed);
+      }
+      return parsed;
     }
   } catch {
     // Ignore storage read errors and fall back to fresh seed
@@ -620,6 +627,27 @@ function recomputeLocalAssetStatus(store: LocalStore, asset: Asset): void {
   } else {
     asset.status = 'Available';
   }
+}
+
+function canAccessLocalNotification(user: User, item: AppNotification): boolean {
+  if (user.role === 'admin') {
+    return !item.userId || item.userId === user.id;
+  }
+  return item.userId === user.id;
+}
+
+function redactLocalBookingForUser(booking: Booking, user: User): Booking {
+  if (user.role === 'admin' || booking.requesterId === user.id) {
+    return booking;
+  }
+  return {
+    ...booking,
+    requesterEmail: '',
+    requesterPhone: undefined,
+    purpose: 'Scheduled equipment reservation',
+    notes: undefined,
+    returnRemarks: undefined,
+  };
 }
 
 function computeLocalReport(store: LocalStore, period: '8w' | 'all'): ReportSummary {
@@ -1062,7 +1090,7 @@ export const api = {
         '/api/users',
         { method: 'GET' },
         () => {
-          requireLocalSession();
+          requireLocalAdmin();
           const store = loadLocalStore();
           return { users: store.users.map(stripPassword) };
         },
@@ -1078,9 +1106,13 @@ export const api = {
           const actor = requireLocalAdmin();
           const cleanName = payload.name.trim();
           const cleanEmail = payload.email.trim().toLowerCase();
+          const cleanPhone = normalizePhone(payload.phone);
           const cleanDept = payload.department.trim();
           if (cleanName.length < 2 || !cleanEmail.includes('@') || cleanDept.length < 2) {
             throw new ApiError('Provide full name, valid email, role, and department.', 400);
+          }
+          if (cleanPhone && !isValidPhone(cleanPhone)) {
+            throw new ApiError('Enter a valid phone number (at least 7 digits).', 400);
           }
 
           const store = loadLocalStore();
@@ -1092,6 +1124,7 @@ export const api = {
             id: `usr-${Date.now().toString(36)}`,
             name: cleanName,
             email: cleanEmail,
+            phone: cleanPhone || undefined,
             password: 'demo-password',
             role: payload.role === 'admin' ? 'admin' : 'user',
             department: cleanDept,
@@ -1130,6 +1163,13 @@ export const api = {
           const store = loadLocalStore();
           const target = store.users.find((u) => u.id === id);
           if (!target) throw new ApiError('User not found.', 404);
+
+          if (target.id === actor.id && (patch.role === 'user' || patch.status === 'Inactive')) {
+            throw new ApiError(
+              'You cannot demote or deactivate your own active administrator account.',
+              400,
+            );
+          }
 
           const activeAdmins = store.users.filter((u) => u.role === 'admin' && u.status === 'Active');
           const isLastActiveAdmin =
@@ -1284,10 +1324,10 @@ export const api = {
         '/api/bookings',
         { method: 'GET' },
         () => {
-          requireLocalSession();
-          const bookings = [...loadLocalStore().bookings].sort(
-            (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
-          );
+          const actor = requireLocalSession();
+          const bookings = [...loadLocalStore().bookings]
+            .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+            .map((b) => redactLocalBookingForUser(b, actor));
           return { bookings };
         },
       );
@@ -1345,8 +1385,13 @@ export const api = {
             );
           }
 
+          const maxBookingNum = store.bookings.reduce((max, b) => {
+            const match = /^BK-(\d+)$/.exec(b.id);
+            return match ? Math.max(max, Number(match[1])) : max;
+          }, 2412);
+
           const booking: Booking = {
-            id: `BK-${2413 + store.bookings.length}`,
+            id: `BK-${maxBookingNum + 1}`,
             assetId: asset.id,
             assetName: asset.name,
             assetTag: asset.tag,
@@ -1473,9 +1518,14 @@ export const api = {
             recomputeLocalAssetStatus(store, asset);
           }
 
+          const targetUserId =
+            status === 'Returned' && booking.requesterId === actor.id
+              ? undefined
+              : booking.requesterId;
+
           store.notifications.unshift({
             id: `ntf-${Date.now().toString(36)}`,
-            userId: booking.requesterId,
+            ...(targetUserId ? { userId: targetUserId } : {}),
             title: `Booking ${status.toLowerCase()}`,
             message: `${booking.assetName} (${booking.id}) updated to ${status} by ${actor.name}${cleanRemarks ? ` — "${cleanRemarks}"` : '.'}`,
             type: status === 'Returned' ? 'return' : 'approval',
@@ -1507,10 +1557,10 @@ export const api = {
         '/api/notifications',
         { method: 'GET' },
         () => {
-          requireLocalSession();
-          const list = [...loadLocalStore().notifications].sort(
-            (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
-          );
+          const actor = requireLocalSession();
+          const list = [...loadLocalStore().notifications]
+            .filter((n) => canAccessLocalNotification(actor, n))
+            .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
           return { notifications: list };
         },
       );
@@ -1522,10 +1572,13 @@ export const api = {
         `/api/notifications/${encodeURIComponent(id)}/read`,
         { method: 'PATCH' },
         () => {
-          requireLocalSession();
+          const actor = requireLocalSession();
           const store = loadLocalStore();
           const item = store.notifications.find((n) => n.id === id);
           if (!item) throw new ApiError('Notification not found.', 404);
+          if (!canAccessLocalNotification(actor, item)) {
+            throw new ApiError('You are not allowed to update this notification.', 403);
+          }
           item.read = true;
           saveLocalStore(store);
           return { notification: item };
@@ -1539,10 +1592,12 @@ export const api = {
         '/api/notifications/read-all',
         { method: 'PATCH' },
         () => {
-          requireLocalSession();
+          const actor = requireLocalSession();
           const store = loadLocalStore();
           for (const item of store.notifications) {
-            item.read = true;
+            if (canAccessLocalNotification(actor, item)) {
+              item.read = true;
+            }
           }
           saveLocalStore(store);
           return { ok: true };
@@ -1574,7 +1629,7 @@ export const api = {
         `/api/reports?period=${period}`,
         { method: 'GET' },
         () => {
-          requireLocalSession();
+          requireLocalAdmin();
           return { report: computeLocalReport(loadLocalStore(), period) };
         },
       );

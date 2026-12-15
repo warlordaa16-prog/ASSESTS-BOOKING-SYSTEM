@@ -88,12 +88,24 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
     e.preventDefault();
     setError(null);
     setSuccessMsg(null);
+    if (name.trim().length < 2 || department.trim().length < 2) {
+      setError('Enter your full name and hospital department or ward.');
+      return;
+    }
+    if (!phoneValid) {
+      setError('Enter a valid contact phone number (at least 7 digits).');
+      return;
+    }
+    if (!emailValid || !passwordValid) {
+      setError('Enter a valid work email and a password of at least 6 characters.');
+      return;
+    }
     setLoading(true);
     try {
       const res = await api.auth.register({
         name,
         department,
-        phone: phoneValid ? phone.trim() : undefined,
+        phone: phone.trim(),
         email,
         password,
       });
@@ -483,7 +495,15 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
               <div className="af-submit-well">
                 <button
                   type="submit"
-                  className={`af-submit-pill ${emailValid && passwordValid && name.trim().length >= 2 ? 'ready' : ''}`}
+                  className={`af-submit-pill ${
+                    emailValid &&
+                    passwordValid &&
+                    phoneValid &&
+                    name.trim().length >= 2 &&
+                    department.trim().length >= 2
+                      ? 'ready'
+                      : ''
+                  }`}
                   disabled={loading}
                 >
                   {loading ? 'Sending code...' : 'Create account'}

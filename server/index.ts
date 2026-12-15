@@ -675,6 +675,7 @@ function createSeedStore(): DataStore {
     },
     {
       id: 'ntf-4',
+      userId: 'usr-grace',
       title: 'Booking approved',
       message: 'Sony FX3 Cinema Camera Kit (BK-2410) was approved for Grace Namuli.',
       type: 'approval',
@@ -693,7 +694,7 @@ function createSeedStore(): DataStore {
       actorEmail: 'samuel.kigozi@acme.org',
       targetType: 'booking',
       targetId: 'BK-2412',
-      details: 'Requested Epson EB-L530U Laser Projector for Q4 engineering architecture review workshop.',
+      details: 'Requested Epson EB-L530U Laser Projector for Morning clinical operations briefing & engineering review.',
       createdAt: addHoursIso(now, -3),
     },
     {
@@ -704,7 +705,7 @@ function createSeedStore(): DataStore {
       actorEmail: 'amina.nakato@acme.org',
       targetType: 'booking',
       targetId: 'BK-2411',
-      details: 'Requested Starlink Flat High-Performance Kit for Karamoja survey uplink.',
+      details: 'Requested Starlink Flat High-Performance Kit for Remote baseline survey uplink in outreach cluster.',
       createdAt: addHoursIso(now, -6),
     },
     {
@@ -873,6 +874,27 @@ export function createApp(options?: { dataDir?: string }): express.Express {
     } else {
       asset.status = 'Available';
     }
+  };
+
+  const canAccessNotification = (user: PublicUser, item: NotificationRecord): boolean => {
+    if (user.role === 'admin') {
+      return !item.userId || item.userId === user.id;
+    }
+    return item.userId === user.id;
+  };
+
+  const redactBookingForUser = (booking: BookingRecord, user: PublicUser): BookingRecord => {
+    if (user.role === 'admin' || booking.requesterId === user.id) {
+      return booking;
+    }
+    return {
+      ...booking,
+      requesterEmail: '',
+      requesterPhone: undefined,
+      purpose: 'Scheduled equipment reservation',
+      notes: undefined,
+      returnRemarks: undefined,
+    };
   };
 
   // Auth middleware
@@ -1174,26 +1196,32 @@ export function createApp(options?: { dataDir?: string }): express.Express {
   // -------------------------------------------------------------------------
   // Users & Access
   // -------------------------------------------------------------------------
-  app.get('/api/users', requireAuth, (_req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/users', requireAuth, requireAdmin, (_req: AuthenticatedRequest, res: Response) => {
     const store = repo.load();
     res.json({ users: store.users.map(sanitizeUser) });
   });
 
   app.post('/api/users/invite', requireAuth, requireAdmin, (req: AuthenticatedRequest, res: Response) => {
-    const { name, email, role, department } = req.body as Partial<{
+    const { name, email, phone, role, department } = req.body as Partial<{
       name: string;
       email: string;
+      phone: string;
       role: UserRole;
       department: string;
     }>;
 
     const cleanName = typeof name === 'string' ? name.trim() : '';
     const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    const cleanPhone = normalizePhone(phone);
     const cleanDept = typeof department === 'string' ? department.trim() : '';
     const cleanRole: UserRole = role === 'admin' ? 'admin' : 'user';
 
     if (cleanName.length < 2 || !cleanEmail.includes('@') || cleanDept.length < 2) {
       res.status(400).json({ error: 'Provide full name, valid email, role, and department.' });
+      return;
+    }
+    if (cleanPhone && !isValidPhone(cleanPhone)) {
+      res.status(400).json({ error: 'Enter a valid phone number (at least 7 digits).' });
       return;
     }
 
@@ -1208,6 +1236,7 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       id: `usr-${crypto.randomUUID().slice(0, 8)}`,
       name: cleanName,
       email: cleanEmail,
+      phone: cleanPhone || undefined,
       passwordHash: hashPassword(tempSecret),
       role: cleanRole,
       department: cleanDept,
@@ -1243,6 +1272,11 @@ export function createApp(options?: { dataDir?: string }): express.Express {
     const target = store.users.find((u) => u.id === userId);
     if (!target) {
       res.status(404).json({ error: 'User not found.' });
+      return;
+    }
+
+    if (target.id === req.user!.id && (role === 'user' || status === 'Inactive')) {
+      res.status(400).json({ error: 'You cannot demote or deactivate your own active administrator account.' });
       return;
     }
 
@@ -1418,11 +1452,11 @@ export function createApp(options?: { dataDir?: string }): express.Express {
   // -------------------------------------------------------------------------
   // Bookings
   // -------------------------------------------------------------------------
-  app.get('/api/bookings', requireAuth, (_req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/bookings', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     const store = repo.load();
-    const sorted = [...store.bookings].sort(
-      (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
-    );
+    const sorted = [...store.bookings]
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+      .map((b) => redactBookingForUser(b, req.user!));
     res.json({ bookings: sorted });
   });
 
@@ -1498,7 +1532,11 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       return;
     }
 
-    const nextNum = 2413 + store.bookings.length;
+    const maxBookingNum = store.bookings.reduce((max, b) => {
+      const match = /^BK-(\d+)$/.exec(b.id);
+      return match ? Math.max(max, Number(match[1])) : max;
+    }, 2412);
+    const nextNum = maxBookingNum + 1;
     const booking: BookingRecord = {
       id: `BK-${nextNum}`,
       assetId: asset.id,
@@ -1640,9 +1678,14 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       recomputeAssetStatus(store, asset);
     }
 
+    const targetUserId =
+      nextStatus === 'Returned' && booking.requesterId === req.user!.id
+        ? undefined
+        : booking.requesterId;
+
     store.notifications.unshift({
       id: `ntf-${crypto.randomUUID().slice(0, 8)}`,
-      userId: booking.requesterId,
+      ...(targetUserId ? { userId: targetUserId } : {}),
       title: `Booking ${nextStatus.toLowerCase()}`,
       message: `${booking.assetName} (${booking.id}) updated to ${nextStatus} by ${req.user!.name}${cleanRemarks ? ` — "${cleanRemarks}"` : '.'}`,
       type: nextStatus === 'Returned' ? 'return' : 'approval',
@@ -1668,18 +1711,20 @@ export function createApp(options?: { dataDir?: string }): express.Express {
   // -------------------------------------------------------------------------
   // Notifications
   // -------------------------------------------------------------------------
-  app.get('/api/notifications', requireAuth, (_req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/notifications', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     const store = repo.load();
-    const sorted = [...store.notifications].sort(
-      (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
-    );
-    res.json({ notifications: sorted });
+    const scoped = store.notifications
+      .filter((n) => canAccessNotification(req.user!, n))
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    res.json({ notifications: scoped });
   });
 
-  app.patch('/api/notifications/read-all', requireAuth, (_req: AuthenticatedRequest, res: Response) => {
+  app.patch('/api/notifications/read-all', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     const store = repo.load();
     for (const item of store.notifications) {
-      item.read = true;
+      if (canAccessNotification(req.user!, item)) {
+        item.read = true;
+      }
     }
     repo.save(store);
     res.json({ ok: true });
@@ -1691,6 +1736,10 @@ export function createApp(options?: { dataDir?: string }): express.Express {
     const notification = store.notifications.find((n) => n.id === notifId);
     if (!notification) {
       res.status(404).json({ error: 'Notification not found.' });
+      return;
+    }
+    if (!canAccessNotification(req.user!, notification)) {
+      res.status(403).json({ error: 'You are not allowed to update this notification.' });
       return;
     }
     notification.read = true;
@@ -1712,7 +1761,7 @@ export function createApp(options?: { dataDir?: string }): express.Express {
   // -------------------------------------------------------------------------
   // Reports
   // -------------------------------------------------------------------------
-  app.get('/api/reports', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/reports', requireAuth, requireAdmin, (req: AuthenticatedRequest, res: Response) => {
     const periodParam = String(req.query.period || '8w') === 'all' ? 'all' : '8w';
     const store = repo.load();
     const now = new Date();

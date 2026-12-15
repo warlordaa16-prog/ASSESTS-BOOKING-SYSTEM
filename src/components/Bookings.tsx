@@ -6,6 +6,8 @@ import {
   bookingBadgeClass,
   formatBookingDuration,
   formatBookingWindow,
+  getLocalIsoDate,
+  getLocalIsoMonth,
   isBookingOverdue,
 } from './AssetIcons';
 
@@ -15,12 +17,14 @@ interface BookingsProps {
   portal?: PortalType;
   initialStatusFilter?: string;
   initialDateFilter?: 'all' | 'month' | 'overdue';
+  filterVersion?: number;
   onOpenNewBooking: () => void;
-  onUpdateStatus: (id: string, status: BookingStatus, remarks?: string) => Promise<void>;
+  onUpdateStatus: (id: string, status: BookingStatus, remarks?: string) => Promise<boolean>;
 }
 
 function escapeCsvCell(value: string): string {
-  const safe = value.replace(/"/g, '""');
+  const formulaSafe = /^[=@\t\r]/.test(value) ? `'${value}` : value;
+  const safe = formulaSafe.replace(/"/g, '""');
   return `"${safe}"`;
 }
 
@@ -30,6 +34,7 @@ export function Bookings({
   portal = 'admin',
   initialStatusFilter = 'all',
   initialDateFilter = 'all',
+  filterVersion = 0,
   onOpenNewBooking,
   onUpdateStatus,
 }: BookingsProps) {
@@ -45,15 +50,23 @@ export function Bookings({
 
   useEffect(() => {
     setStatusFilter(initialStatusFilter);
-  }, [initialStatusFilter]);
+    setDateFilter(initialDateFilter);
+  }, [initialStatusFilter, initialDateFilter, filterVersion]);
 
   useEffect(() => {
-    setDateFilter(initialDateFilter);
-  }, [initialDateFilter]);
+    if (!returnTarget) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !returnSubmitting) {
+        setReturnTarget(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [returnTarget, returnSubmitting]);
 
   const now = new Date();
-  const todayIso = now.toISOString().slice(0, 10);
-  const currentMonth = now.toISOString().slice(0, 7);
+  const todayIso = getLocalIsoDate(now);
+  const currentMonth = getLocalIsoMonth(now);
   const isUserPortal = portal === 'user';
   const portalBookings = isUserPortal
     ? bookings.filter((b) => b.requesterId === currentUser.id)
@@ -87,10 +100,14 @@ export function Bookings({
     return matchesSearch && matchesStatus && matchesDate;
   });
 
-  const handleAction = async (id: string, nextStatus: BookingStatus, remarks?: string) => {
+  const handleAction = async (
+    id: string,
+    nextStatus: BookingStatus,
+    remarks?: string,
+  ): Promise<boolean> => {
     setBusyId(id);
     try {
-      await onUpdateStatus(id, nextStatus, remarks);
+      return await onUpdateStatus(id, nextStatus, remarks);
     } finally {
       setBusyId(null);
     }
@@ -106,9 +123,11 @@ export function Bookings({
     if (!returnTarget) return;
     setReturnSubmitting(true);
     try {
-      await handleAction(returnTarget.id, 'Returned', returnRemarks.trim() || undefined);
-      setReturnTarget(null);
-      setReturnRemarks('');
+      const ok = await handleAction(returnTarget.id, 'Returned', returnRemarks.trim() || undefined);
+      if (ok) {
+        setReturnTarget(null);
+        setReturnRemarks('');
+      }
     } finally {
       setReturnSubmitting(false);
     }

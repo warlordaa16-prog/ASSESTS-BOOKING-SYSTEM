@@ -1,10 +1,11 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { AlertTriangle, CalendarPlus, CheckCircle2, Clock, X } from 'lucide-react';
 import type { Asset, Booking, CreateBookingPayload } from '../types';
 import { ApiError } from '../services/mockApi';
 import {
   bookingWindowsOverlap,
   formatBookingDuration,
+  getLocalIsoDate,
   toDateTimeMs,
 } from './AssetIcons';
 
@@ -24,7 +25,7 @@ export function BookingModal({
   onCreate,
 }: BookingModalProps) {
   const bookableAssets = assets.filter((a) => a.status !== 'Maintenance');
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalIsoDate();
 
   const [assetId, setAssetId] = useState(
     initialAssetId && bookableAssets.some((a) => a.id === initialAssetId)
@@ -39,6 +40,16 @@ export function BookingModal({
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !submitting) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose, submitting]);
 
   const validWindow =
     Boolean(start && end && startTime && endTime) &&
@@ -124,8 +135,16 @@ export function BookingModal({
   };
 
   return (
-    <div className="af-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="new-booking-title">
-      <div className="af-modal">
+    <div
+      className="af-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="new-booking-title"
+      onClick={() => {
+        if (!submitting) onClose();
+      }}
+    >
+      <div className="af-modal" onClick={(e) => e.stopPropagation()}>
         <div className="af-modal-header">
           <div>
             <h2 id="new-booking-title" className="af-card-title">

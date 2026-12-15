@@ -109,6 +109,17 @@ export function formatRelativeDate(iso: string): string {
   });
 }
 
+export function getLocalIsoDate(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function getLocalIsoMonth(date: Date = new Date()): string {
+  return getLocalIsoDate(date).slice(0, 7);
+}
+
 export function toDateTimeMs(dateStr: string, timeStr: string | undefined, fallbackTime: string): number {
   const safeTime = timeStr && /^\d{2}:\d{2}$/.test(timeStr) ? timeStr : fallbackTime;
   return Date.parse(`${dateStr}T${safeTime}:00`);
@@ -191,7 +202,7 @@ export function analyzeBookingTiming(
   const diffHrs = Math.round((startMs - nowMs) / 3600000);
 
   let leadLabel = 'Scheduled';
-  if (diffHrs < 0) {
+  if (startMs <= nowMs) {
     leadLabel = 'Requested start passed';
   } else if (diffHrs <= 4) {
     leadLabel = `Urgent · starts in ${Math.max(1, diffHrs)}h`;
@@ -282,15 +293,12 @@ export function analyzeBookingTiming(
 
 export function isBookingOverdue(
   booking: { status: BookingStatus; end: string; endTime?: string },
-  todayIso: string,
+  todayIso: string = getLocalIsoDate(),
 ): boolean {
   if (booking.status !== 'Issued') return false;
-  if (booking.end < todayIso) return true;
-  if (booking.end === todayIso && booking.endTime && /^\d{2}:\d{2}$/.test(booking.endTime)) {
-    const now = new Date();
-    const hh = String(now.getHours()).padStart(2, '0');
-    const mm = String(now.getMinutes()).padStart(2, '0');
-    return booking.endTime < `${hh}:${mm}`;
+  const endMs = toDateTimeMs(booking.end, booking.endTime, '17:00');
+  if (!Number.isNaN(endMs)) {
+    return Date.now() > endMs;
   }
-  return false;
+  return booking.end < todayIso;
 }

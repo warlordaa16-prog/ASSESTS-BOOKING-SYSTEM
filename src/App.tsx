@@ -86,6 +86,7 @@ export default function App() {
   // Filters passed via dashboard quick links
   const [bookingStatusPreset, setBookingStatusPreset] = useState<string>('all');
   const [bookingDatePreset, setBookingDatePreset] = useState<'all' | 'month' | 'overdue'>('all');
+  const [bookingFilterVersion, setBookingFilterVersion] = useState(0);
 
   // Modals & Popovers
   const [bookingModalAssetId, setBookingModalAssetId] = useState<string | undefined>(undefined);
@@ -139,6 +140,30 @@ export default function App() {
     }
   }, [session, loadWorkspaceData]);
 
+  useEffect(() => {
+    if (!showNotifPopover && !showProfileMenu && !mobileNavOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && !target.closest('[data-header-popover]')) {
+        setShowNotifPopover(false);
+        setShowProfileMenu(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowNotifPopover(false);
+        setShowProfileMenu(false);
+        setMobileNavOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showNotifPopover, showProfileMenu, mobileNavOpen]);
+
   const handleSignOut = async () => {
     setShowProfileMenu(false);
     setShowNotifPopover(false);
@@ -162,6 +187,7 @@ export default function App() {
         setBookingStatusPreset('all');
         setBookingDatePreset('all');
       }
+      setBookingFilterVersion((v) => v + 1);
     }
     setActiveTab(tab);
     setMobileNavOpen(false);
@@ -179,13 +205,15 @@ export default function App() {
     id: string,
     status: BookingStatus,
     remarks?: string,
-  ) => {
+  ): Promise<boolean> => {
     try {
       await api.bookings.updateStatus(id, status, remarks);
       pushToast(`Booking ${id} marked ${status}.`);
       if (session) await loadWorkspaceData(session.user);
+      return true;
     } catch (err) {
       pushToast(err instanceof ApiError ? err.message : 'Action failed.', 'error');
+      return false;
     }
   };
 
@@ -218,7 +246,13 @@ export default function App() {
     try {
       const updated = await api.users.update(id, patch);
       pushToast(`Updated access for ${updated.name}.`);
-      if (session) await loadWorkspaceData(session.user);
+      if (session) {
+        if (updated.id === session.user.id) {
+          setSession({ ...session, user: updated });
+        } else {
+          await loadWorkspaceData(session.user);
+        }
+      }
     } catch (err) {
       pushToast(err instanceof ApiError ? err.message : 'Unable to update member.', 'error');
     }
@@ -426,7 +460,7 @@ export default function App() {
               <span className="af-new-booking-label">New booking</span>
             </button>
 
-            <div className="af-popover-anchor">
+            <div className="af-popover-anchor" data-header-popover="true">
               <button
                 type="button"
                 className="af-icon-btn"
@@ -504,7 +538,7 @@ export default function App() {
               )}
             </div>
 
-            <div className="af-popover-anchor">
+            <div className="af-popover-anchor" data-header-popover="true">
               <button
                 type="button"
                 className="af-profile-btn"
@@ -591,6 +625,7 @@ export default function App() {
                   portal={activePortal}
                   initialStatusFilter={bookingStatusPreset}
                   initialDateFilter={bookingDatePreset}
+                  filterVersion={bookingFilterVersion}
                   onOpenNewBooking={() => {
                     setBookingModalAssetId(undefined);
                     setShowBookingModal(true);

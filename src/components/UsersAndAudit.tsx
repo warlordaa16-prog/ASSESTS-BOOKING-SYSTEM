@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { MoreVertical, Search, UserPlus, X } from 'lucide-react';
 import { ApiError } from '../services/mockApi';
 import type { AuditEvent, InviteUserPayload, User, UserRole, UserStatus } from '../types';
@@ -23,6 +23,28 @@ export function UsersPage({ users, currentUser, onInviteUser, onUpdateUser }: Us
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  useEffect(() => {
+    if (!openMenuId && !showInvite) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (openMenuId && target && !target.closest('[data-user-menu-anchor]')) {
+        setOpenMenuId(null);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (openMenuId) setOpenMenuId(null);
+        else if (showInvite && !submitting) setShowInvite(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openMenuId, showInvite, submitting]);
+
   const isAdmin = currentUser.role === 'admin';
   const filtered = users.filter((u) => {
     const q = search.trim().toLowerCase();
@@ -30,6 +52,7 @@ export function UsersPage({ users, currentUser, onInviteUser, onUpdateUser }: Us
       !q ||
       u.name.toLowerCase().includes(q) ||
       u.email.toLowerCase().includes(q) ||
+      (u.phone || '').toLowerCase().includes(q) ||
       u.department.toLowerCase().includes(q)
     );
   });
@@ -131,47 +154,55 @@ export function UsersPage({ users, currentUser, onInviteUser, onUpdateUser }: Us
                   </td>
                   {isAdmin && (
                     <td style={{ textAlign: 'right', position: 'relative' }}>
-                      <div className="af-popover-anchor" style={{ display: 'inline-block' }}>
-                        <button
-                          type="button"
-                          className="af-icon-btn"
-                          aria-label={`Manage ${user.name}`}
-                          onClick={() => setOpenMenuId((prev) => (prev === user.id ? null : user.id))}
+                      {user.id === currentUser.id ? (
+                        <span className="af-cell-sub">Current session</span>
+                      ) : (
+                        <div
+                          className="af-popover-anchor"
+                          data-user-menu-anchor="true"
+                          style={{ display: 'inline-block' }}
                         >
-                          <MoreVertical size={16} />
-                        </button>
+                          <button
+                            type="button"
+                            className="af-icon-btn"
+                            aria-label={`Manage ${user.name}`}
+                            onClick={() => setOpenMenuId((prev) => (prev === user.id ? null : user.id))}
+                          >
+                            <MoreVertical size={16} />
+                          </button>
 
-                        {openMenuId === user.id && (
-                          <div className="af-popover af-popover-sm" style={{ zIndex: 70 }}>
-                            <div className="af-menu-list">
-                              <button
-                                type="button"
-                                className="af-menu-item"
-                                onClick={async () => {
-                                  setOpenMenuId(null);
-                                  await onUpdateUser(user.id, {
-                                    role: user.role === 'admin' ? 'user' : 'admin',
-                                  });
-                                }}
-                              >
-                                {user.role === 'admin' ? 'Change to standard user' : 'Promote to admin'}
-                              </button>
-                              <button
-                                type="button"
-                                className={`af-menu-item ${user.status === 'Active' ? 'danger' : ''}`}
-                                onClick={async () => {
-                                  setOpenMenuId(null);
-                                  await onUpdateUser(user.id, {
-                                    status: user.status === 'Active' ? 'Inactive' : 'Active',
-                                  });
-                                }}
-                              >
-                                {user.status === 'Active' ? 'Deactivate member' : 'Activate member'}
-                              </button>
+                          {openMenuId === user.id && (
+                            <div className="af-popover af-popover-sm" style={{ zIndex: 70 }}>
+                              <div className="af-menu-list">
+                                <button
+                                  type="button"
+                                  className="af-menu-item"
+                                  onClick={async () => {
+                                    setOpenMenuId(null);
+                                    await onUpdateUser(user.id, {
+                                      role: user.role === 'admin' ? 'user' : 'admin',
+                                    });
+                                  }}
+                                >
+                                  {user.role === 'admin' ? 'Change to standard user' : 'Promote to admin'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`af-menu-item ${user.status === 'Active' ? 'danger' : ''}`}
+                                  onClick={async () => {
+                                    setOpenMenuId(null);
+                                    await onUpdateUser(user.id, {
+                                      status: user.status === 'Active' ? 'Inactive' : 'Active',
+                                    });
+                                  }}
+                                >
+                                  {user.status === 'Active' ? 'Deactivate member' : 'Activate member'}
+                                </button>
+                              </div>
                             </div>
-                          </div>
-                        )}
-                      </div>
+                          )}
+                        </div>
+                      )}
                     </td>
                   )}
                 </tr>
@@ -205,7 +236,7 @@ export function UsersPage({ users, currentUser, onInviteUser, onUpdateUser }: Us
                 <span style={{ textTransform: 'capitalize', fontWeight: 600 }}>{user.role}</span>
               </div>
 
-              {isAdmin && (
+              {isAdmin && user.id !== currentUser.id && (
                 <div className="af-mobile-record-actions">
                   <button
                     type="button"
@@ -237,8 +268,16 @@ export function UsersPage({ users, currentUser, onInviteUser, onUpdateUser }: Us
       </section>
 
       {showInvite && (
-        <div className="af-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="invite-title">
-          <div className="af-modal">
+        <div
+          className="af-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="invite-title"
+          onClick={() => {
+            if (!submitting) setShowInvite(false);
+          }}
+        >
+          <div className="af-modal" onClick={(e) => e.stopPropagation()}>
             <div className="af-modal-header">
               <div>
                 <h2 id="invite-title" className="af-card-title">
@@ -416,8 +455,10 @@ export function AuditLogPage({ events }: AuditLogPageProps) {
             >
               <option value="all">All event types</option>
               <option value="user.login">user.login</option>
+              <option value="user.registered">user.registered</option>
               <option value="user.activated">user.activated</option>
               <option value="user.invited">user.invited</option>
+              <option value="user.updated">user.updated</option>
               <option value="asset.created">asset.created</option>
               <option value="asset.updated">asset.updated</option>
               <option value="booking.created">booking.created</option>

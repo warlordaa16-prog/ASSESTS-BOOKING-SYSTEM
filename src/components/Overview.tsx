@@ -13,6 +13,7 @@ import {
   bookingBadgeClass,
   formatBookingWindow,
   formatRelativeDate,
+  getLocalIsoDate,
   isBookingOverdue,
 } from './AssetIcons';
 
@@ -38,7 +39,7 @@ export function Overview({
   onMarkNotificationRead,
 }: OverviewProps) {
   const now = new Date();
-  const todayIso = now.toISOString().slice(0, 10);
+  const todayIso = getLocalIsoDate(now);
   const formattedDate = now.toLocaleDateString('en-US', {
     weekday: 'long',
     month: 'long',
@@ -276,7 +277,7 @@ export function Overview({
                 </div>
                 <div className="af-cell-sub">
                   {overdueBookings.length > 0
-                    ? `${overdueBookings[0].assetName} (${overdueBookings[0].id}) past ${overdueBookings[0].end}`
+                    ? `${overdueBookings[0].assetName} (${overdueBookings[0].id}) past ${overdueBookings[0].end}${overdueBookings[0].endTime ? ` ${overdueBookings[0].endTime}` : ''}`
                     : 'All issued equipment is within schedule'}
                 </div>
               </div>

@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --navy: #09132c;
   --navy-900: #112046;
   --navy-800: #1b3166;
@@ -787,6 +788,12 @@
   color: var(--ink);
   font-size: 0.875rem;
   transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.af-select option,
+.af-select optgroup {
+  background-color: var(--surface);
+  color: var(--ink);
 }
 
 .af-input::placeholder,
@@ -1682,5 +1689,10 @@
   .af-popover {
     width: calc(100vw - 24px);
     right: -52px;
+  }
+
+  .af-popover.af-popover-sm {
+    width: min(260px, calc(100vw - 24px));
+    right: 0;
   }
 }

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { CalendarPlus, Plus, Search, Wrench, X } from 'lucide-react';
 import type {
   Asset,
@@ -32,7 +32,7 @@ export function Assets({
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | AssetStatus>('all');
   const [showAddModal, setShowAddModal] = useState(false);
-  const [selectedAsset, setSelectedAsset] = useState<Asset | null>(null);
+  const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   // Add modal form state
@@ -47,6 +47,20 @@ export function Assets({
   const [notes, setNotes] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const selectedAsset = selectedAssetId ? assets.find((a) => a.id === selectedAssetId) ?? null : null;
+
+  useEffect(() => {
+    if (!showAddModal && !selectedAssetId) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (selectedAssetId) setSelectedAssetId(null);
+        else if (showAddModal && !submitting) setShowAddModal(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showAddModal, selectedAssetId, submitting]);
 
   const isAdmin = currentUser.role === 'admin';
   const total = assets.length;
@@ -63,7 +77,8 @@ export function Assets({
       a.name.toLowerCase().includes(q) ||
       a.tag.toLowerCase().includes(q) ||
       a.category.toLowerCase().includes(q) ||
-      a.location.toLowerCase().includes(q);
+      a.location.toLowerCase().includes(q) ||
+      (a.serialNumber || '').toLowerCase().includes(q);
     const matchesStatus = statusFilter === 'all' || a.status === statusFilter;
     return matchesSearch && matchesStatus;
   });
@@ -101,7 +116,6 @@ export function Assets({
     try {
       const nextStatus: AssetStatus = asset.status === 'Maintenance' ? 'Available' : 'Maintenance';
       await onUpdateAsset(asset.id, { status: nextStatus });
-      setSelectedAsset((prev) => (prev && prev.id === asset.id ? { ...prev, status: nextStatus } : prev));
     } finally {
       setBusyId(null);
     }
@@ -230,7 +244,7 @@ export function Assets({
                     <button
                       type="button"
                       className="af-btn af-btn-secondary af-btn-sm"
-                      onClick={() => setSelectedAsset(asset)}
+                      onClick={() => setSelectedAssetId(asset.id)}
                     >
                       Details
                     </button>
@@ -252,8 +266,16 @@ export function Assets({
       </section>
 
       {showAddModal && (
-        <div className="af-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="add-asset-title">
-          <div className="af-modal">
+        <div
+          className="af-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="add-asset-title"
+          onClick={() => {
+            if (!submitting) setShowAddModal(false);
+          }}
+        >
+          <div className="af-modal" onClick={(e) => e.stopPropagation()}>
             <div className="af-modal-header">
               <div>
                 <h2 id="add-asset-title" className="af-card-title">
@@ -443,8 +465,14 @@ export function Assets({
       )}
 
       {selectedAsset && (
-        <div className="af-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="asset-detail-title">
-          <div className="af-modal af-modal-lg">
+        <div
+          className="af-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="asset-detail-title"
+          onClick={() => setSelectedAssetId(null)}
+        >
+          <div className="af-modal af-modal-lg" onClick={(e) => e.stopPropagation()}>
             <div className="af-modal-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                 <div className="af-asset-icon">
@@ -462,7 +490,7 @@ export function Assets({
               <button
                 type="button"
                 className="af-icon-btn"
-                onClick={() => setSelectedAsset(null)}
+                onClick={() => setSelectedAssetId(null)}
                 aria-label="Close asset details"
               >
                 <X size={17} />
@@ -560,7 +588,7 @@ export function Assets({
                 disabled={selectedAsset.status === 'Maintenance'}
                 onClick={() => {
                   const id = selectedAsset.id;
-                  setSelectedAsset(null);
+                  setSelectedAssetId(null);
                   onBookAsset(id);
                 }}
               >
