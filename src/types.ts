@@ -130,6 +130,8 @@ export interface ReportSummary {
   period: '8w' | 'all';
   bookingsThisMonth: number;
   totalBookings: number;
+  decidedCount: number;
+  returnedCount: number;
   averageTatHours: number;
   approvalRate: number;
   under24hCount: number;
@@ -148,6 +150,19 @@ export interface AuthSession {
   expiresAt: string;
   mode: 'api' | 'local';
   portal: PortalType;
+}
+
+export interface BootstrapStatus {
+  hasAdmin: boolean;
+  hasUsers: boolean;
+}
+
+export interface SetupAdminPayload {
+  name: string;
+  department: string;
+  phone?: string;
+  email: string;
+  password: string;
 }
 
 export interface RegisterPayload {
@@ -190,6 +205,7 @@ export interface InviteUserPayload {
   name: string;
   email: string;
   phone?: string;
+  password?: string;
   role: UserRole;
   department: string;
 }
@@ -198,6 +214,7 @@ export interface UpdateUserPayload {
   name?: string;
   email?: string;
   phone?: string;
+  password?: string;
   department?: string;
   role?: UserRole;
   status?: UserStatus;

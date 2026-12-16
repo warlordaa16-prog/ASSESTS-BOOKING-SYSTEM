@@ -113,7 +113,7 @@ export function SettingsPage({
                 <Shield size={16} />
                 <span>Data Transport</span>
               </span>
-              <strong>{mode === 'api' ? 'Express REST API' : 'Seeded Preview Store'}</strong>
+              <strong>{mode === 'api' ? 'Express REST API' : 'Local Browser Store'}</strong>
             </div>
             <div className="af-attention-card">
               <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

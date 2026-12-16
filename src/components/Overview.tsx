@@ -66,12 +66,12 @@ export function Overview({
   const overdueBookings = scopedBookings.filter((b) => isBookingOverdue(b, todayIso));
   const returnedBookings = scopedBookings.filter((b) => b.status === 'Returned');
   const onTimeReturned = returnedBookings.filter(
-    (b) => !b.returnedAt || b.returnedAt.slice(0, 10) <= b.end,
+    (b) => !b.returnedAt || getLocalIsoDate(new Date(b.returnedAt)) <= b.end,
   );
   const onTimeRate =
     returnedBookings.length > 0
       ? Math.round((onTimeReturned.length / returnedBookings.length) * 100)
-      : 100;
+      : null;
   const availableAssetsCount = assets.filter((a) => a.status === 'Available').length;
   const unreadNotifications = notifications.filter((n) => !n.read);
 
@@ -208,18 +208,24 @@ export function Overview({
             </span>
           </div>
           <div className="af-kpi-value">
-            {isAdminPortal ? `${onTimeRate}%` : returnedBookings.length}
+            {isAdminPortal ? (onTimeRate !== null ? `${onTimeRate}%` : '—') : returnedBookings.length}
           </div>
           <div className="af-kpi-foot">
             {isAdminPortal ? (
-              <>
-                Based on <span className="tabular-nums">{returnedBookings.length}</span> completed
-                returns
-              </>
-            ) : (
+              returnedBookings.length > 0 ? (
+                <>
+                  Based on <span className="tabular-nums">{returnedBookings.length}</span> completed
+                  returns
+                </>
+              ) : (
+                'No completed returns yet'
+              )
+            ) : onTimeRate !== null ? (
               <>
                 <span className="tabular-nums">{onTimeRate}%</span> returned on schedule
               </>
+            ) : (
+              'No completed returns yet'
             )}
           </div>
         </article>

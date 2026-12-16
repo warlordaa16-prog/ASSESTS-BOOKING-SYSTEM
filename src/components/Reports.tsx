@@ -60,7 +60,9 @@ export function Reports({ bookings }: ReportsProps) {
 
   const maxBar = Math.max(1, ...(summary?.weeklyTrend.map((w) => w.count) || [1]));
   const totalTat = (summary?.under24hCount || 0) + (summary?.over24hCount || 0);
-  const underPct = totalTat > 0 ? Math.round(((summary?.under24hCount || 0) / totalTat) * 100) : 100;
+  const underPct = totalTat > 0 ? Math.round(((summary?.under24hCount || 0) / totalTat) * 100) : null;
+  const hasDecisions = (summary?.decidedCount || 0) > 0;
+  const hasReturns = (summary?.returnedCount || 0) > 0;
 
   return (
     <>
@@ -117,15 +119,15 @@ export function Reports({ bookings }: ReportsProps) {
 
             <article className="af-kpi-card">
               <div className="af-kpi-label">Average TAT</div>
-              <div className="af-kpi-value">{summary.averageTatHours}h</div>
+              <div className="af-kpi-value">{totalTat > 0 ? `${summary.averageTatHours}h` : '—'}</div>
               <div className="af-kpi-foot">Request to approval decision</div>
             </article>
 
             <article className="af-kpi-card">
               <div className="af-kpi-label">Approval rate</div>
-              <div className="af-kpi-value">{summary.approvalRate}%</div>
+              <div className="af-kpi-value">{hasDecisions ? `${summary.approvalRate}%` : '—'}</div>
               <div className="af-kpi-foot tabular-nums">
-                {summary.onTimeReturnRate}% on-time returns
+                {hasReturns ? `${summary.onTimeReturnRate}% on-time returns` : 'No completed returns yet'}
               </div>
             </article>
 
@@ -180,14 +182,17 @@ export function Reports({ bookings }: ReportsProps) {
                   <div
                     className="af-donut"
                     style={{
-                      background: `conic-gradient(var(--teal) 0% ${underPct}%, var(--orange) ${underPct}% 100%)`,
+                      background:
+                        underPct !== null
+                          ? `conic-gradient(var(--teal) 0% ${underPct}%, var(--orange) ${underPct}% 100%)`
+                          : 'var(--bg-elevated)',
                     }}
                   >
                     <div className="af-donut-hole">
                       <strong className="tabular-nums" style={{ fontSize: '1.25rem' }}>
-                        {underPct}%
+                        {underPct !== null ? `${underPct}%` : '—'}
                       </strong>
-                      <span className="af-cell-sub">Under 24h</span>
+                      <span className="af-cell-sub">{underPct !== null ? 'Under 24h' : 'No reviews'}</span>
                     </div>
                   </div>
 
@@ -214,16 +219,20 @@ export function Reports({ bookings }: ReportsProps) {
                     Top departments
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {summary.byDepartment.slice(0, 4).map((row) => (
-                      <div key={row.department} className="af-asset-meta-row">
-                        <span style={{ fontSize: '0.84rem', color: 'var(--ink-secondary)' }}>
-                          {row.department}
-                        </span>
-                        <strong className="tabular-nums" style={{ fontSize: '0.84rem' }}>
-                          {row.count}
-                        </strong>
-                      </div>
-                    ))}
+                    {summary.byDepartment.length === 0 ? (
+                      <div className="af-cell-sub">No departmental bookings recorded yet.</div>
+                    ) : (
+                      summary.byDepartment.slice(0, 4).map((row) => (
+                        <div key={row.department} className="af-asset-meta-row">
+                          <span style={{ fontSize: '0.84rem', color: 'var(--ink-secondary)' }}>
+                            {row.department}
+                          </span>
+                          <strong className="tabular-nums" style={{ fontSize: '0.84rem' }}>
+                            {row.count}
+                          </strong>
+                        </div>
+                      ))
+                    )}
                   </div>
                 </div>
               </div>

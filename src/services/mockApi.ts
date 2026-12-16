@@ -6,6 +6,7 @@ import type {
   AuthSession,
   Booking,
   BookingStatus,
+  BootstrapStatus,
   CreateAssetPayload,
   CreateBookingPayload,
   CreateDepartmentPayload,
@@ -15,12 +16,14 @@ import type {
   RegisterPayload,
   RegisterResponse,
   ReportSummary,
+  SetupAdminPayload,
   UpdateUserPayload,
   User,
 } from '../types';
 
 const API_BASE = (import.meta.env.VITE_API_URL ?? '').trim().replace(/\/+$/, '');
-const STORAGE_KEY = 'assetflow_preview_store_v2';
+const STORAGE_KEY = 'lubaga_ops_store_v2';
+const LEGACY_STORAGE_KEYS = ['lubaga_ops_store_v1', 'assetflow_preview_store_v2'];
 const DEV_OTP_CODE = '482910';
 const CONFIRMED_BOOKING_STATUSES: BookingStatus[] = ['Approved', 'Issued'];
 
@@ -55,16 +58,6 @@ export class ApiError extends Error {
   }
 }
 
-function addDaysIsoDate(base: Date, offsetDays: number): string {
-  const d = new Date(base);
-  d.setUTCDate(d.getUTCDate() + offsetDays);
-  return d.toISOString().slice(0, 10);
-}
-
-function addHoursIso(base: Date, offsetHours: number): string {
-  return new Date(base.getTime() + offsetHours * 3600 * 1000).toISOString();
-}
-
 function makeInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return 'AF';
@@ -93,6 +86,21 @@ function isValidPhone(value: string): boolean {
   return /^[\d+\s()-]{7,24}$/.test(value) && digits.length >= 7 && digits.length <= 15;
 }
 
+function isValidIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = Date.parse(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed);
+}
+
+function getLocalIsoDateFromIso(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso.slice(0, 10);
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 function toWindowMs(dateStr: string, timeStr: string | undefined, fallbackTime: string): number {
   const safeTime = timeStr && isValidTimeStr(timeStr) ? timeStr : fallbackTime;
   return Date.parse(`${dateStr}T${safeTime}:00Z`);
@@ -115,525 +123,77 @@ function bookingWindowsOverlap(
   return aS < bE && bS < aE;
 }
 
-const DEFAULT_DEPARTMENTS: Array<{ id: string; name: string; code: string }> = [
-  { id: 'dep-it', name: 'IT Operations', code: 'IT-OPS' },
-  { id: 'dep-eng', name: 'Field Engineering', code: 'FLD-ENG' },
-  { id: 'dep-comms', name: 'Communications', code: 'COMMS' },
-  { id: 'dep-fac', name: 'Facilities & Logistics', code: 'FAC-LOG' },
-  { id: 'dep-res', name: 'Research & M&E', code: 'RES-ME' },
-  { id: 'dep-ped', name: 'Pediatrics', code: 'PED' },
-  { id: 'dep-mat', name: 'Maternal & Obstetrics', code: 'MAT-OBS' },
-  { id: 'dep-diag', name: 'Diagnostics & Imaging', code: 'DIAG' },
-];
+function createDefaultLocalAdmin(): LocalUserRecord {
+  return {
+    id: 'usr-ict-admin',
+    name: 'ICT Support Admin',
+    email: 'ict@support.org',
+    password: 'HNITAdmin',
+    role: 'admin',
+    department: 'ICT Support',
+    status: 'Active',
+    avatarInitials: 'IS',
+    createdAt: new Date().toISOString(),
+  };
+}
 
 function createInitialLocalStore(): LocalStore {
-  const now = new Date();
   return {
-    departments: DEFAULT_DEPARTMENTS.map((dep, idx) => ({
-      id: dep.id,
-      name: dep.name,
-      code: dep.code,
-      createdAt: addHoursIso(now, -24 * (95 - idx)),
-    })),
-    users: [
-      {
-        id: 'usr-maya',
-        name: 'Maya Okello',
-        email: 'maya.okello@acme.org',
-        phone: '+256 701 334 110',
-        password: 'demo-password',
-        role: 'admin',
-        department: 'IT Operations',
-        status: 'Active',
-        avatarInitials: 'MO',
-        createdAt: addHoursIso(now, -24 * 60),
-      },
-      {
-        id: 'usr-samuel',
-        name: 'Samuel Kigozi',
-        email: 'samuel.kigozi@acme.org',
-        phone: '+256 772 418 920',
-        password: 'demo-password',
-        role: 'user',
-        department: 'Field Engineering',
-        status: 'Active',
-        avatarInitials: 'SK',
-        createdAt: addHoursIso(now, -24 * 48),
-      },
-      {
-        id: 'usr-grace',
-        name: 'Grace Namuli',
-        email: 'grace.namuli@acme.org',
-        phone: '+256 752 619 402',
-        password: 'demo-password',
-        role: 'user',
-        department: 'Communications',
-        status: 'Active',
-        avatarInitials: 'GN',
-        createdAt: addHoursIso(now, -24 * 40),
-      },
-      {
-        id: 'usr-david',
-        name: 'David Ochieng',
-        email: 'david.ochieng@acme.org',
-        phone: '+256 774 209 815',
-        password: 'demo-password',
-        role: 'admin',
-        department: 'Facilities & Logistics',
-        status: 'Active',
-        avatarInitials: 'DO',
-        createdAt: addHoursIso(now, -24 * 35),
-      },
-      {
-        id: 'usr-amina',
-        name: 'Amina Nakato',
-        email: 'amina.nakato@acme.org',
-        phone: '+256 782 553 190',
-        password: 'demo-password',
-        role: 'user',
-        department: 'Research & M&E',
-        status: 'Active',
-        avatarInitials: 'AN',
-        createdAt: addHoursIso(now, -24 * 22),
-      },
-    ],
+    departments: [],
+    users: [createDefaultLocalAdmin()],
     otps: [],
-    assets: [
-      {
-        id: 'ast-mbp-01',
-        name: 'MacBook Pro 16" M3 Max',
-        category: 'Workstations',
-        tag: 'KLA-LPT-014',
-        location: 'Kampala HQ · Store A',
-        condition: 'Excellent',
-        icon: 'laptop',
-        status: 'In use',
-        serialNumber: 'C02YM4K8MD6R',
-        notes: '36GB RAM, calibrated display for field editing.',
-        createdAt: addHoursIso(now, -24 * 90),
-      },
-      {
-        id: 'ast-sony-02',
-        name: 'Sony FX3 Cinema Camera Kit',
-        category: 'AV & Media',
-        tag: 'KLA-CAM-008',
-        location: 'Kampala HQ · Media Cage',
-        condition: 'Excellent',
-        icon: 'camera',
-        status: 'Reserved',
-        serialNumber: 'SNY-FX3-8821',
-        notes: 'Includes 24-70mm GM II lens and dual NP-FZ100 batteries.',
-        createdAt: addHoursIso(now, -24 * 85),
-      },
-      {
-        id: 'ast-proj-03',
-        name: 'Epson EB-L530U Laser Projector',
-        category: 'Presentation',
-        tag: 'KLA-PRJ-003',
-        location: 'Boardroom Annex · Floor 2',
-        condition: 'Good',
-        icon: 'projector',
-        status: 'Available',
-        serialNumber: 'EPS-530U-4410',
-        notes: '5,200 lumens WUXGA projector with HDMI & USB-C kit.',
-        createdAt: addHoursIso(now, -24 * 75),
-      },
-      {
-        id: 'ast-rode-04',
-        name: 'Rode Wireless PRO Interview Kit',
-        category: 'Audio',
-        tag: 'KLA-AUD-019',
-        location: 'Kampala HQ · Media Cage',
-        condition: 'Excellent',
-        icon: 'audio',
-        status: 'In use',
-        serialNumber: 'RD-WPRO-912',
-        notes: 'Dual lavalier transmitters + charging case.',
-        createdAt: addHoursIso(now, -24 * 70),
-      },
-      {
-        id: 'ast-star-05',
-        name: 'Starlink Flat High-Performance Kit',
-        category: 'Field Connectivity',
-        tag: 'KLA-NET-004',
-        location: 'Logistics Bay · Shelf B2',
-        condition: 'Good',
-        icon: 'kit',
-        status: 'Available',
-        serialNumber: 'SLK-HP-3019',
-        notes: 'Ruggedized Pelican case with DC inverter.',
-        createdAt: addHoursIso(now, -24 * 60),
-      },
-      {
-        id: 'ast-ipad-06',
-        name: 'iPad Pro 13" Survey Tablet',
-        category: 'Field Tablets',
-        tag: 'KLA-TAB-021',
-        location: 'Kampala HQ · Store A',
-        condition: 'Good',
-        icon: 'tablet',
-        status: 'Available',
-        serialNumber: 'DLX-IPD-7741',
-        notes: 'Loaded with offline GIS maps and OtterBox case.',
-        createdAt: addHoursIso(now, -24 * 50),
-      },
-      {
-        id: 'ast-drone-07',
-        name: 'DJI Mavic 3 Enterprise Mapping Drone',
-        category: 'Survey & Aerial',
-        tag: 'KLA-UAV-002',
-        location: 'Maintenance Bench · Bay 1',
-        condition: 'Fair',
-        icon: 'drone',
-        status: 'Maintenance',
-        serialNumber: 'DJI-M3E-5582',
-        notes: 'Gimbal calibration and propeller inspection scheduled.',
-        createdAt: addHoursIso(now, -24 * 45),
-      },
-      {
-        id: 'ast-mon-08',
-        name: 'Dell UltraSharp 27" 4K Reference Monitor',
-        category: 'Displays',
-        tag: 'KLA-MON-011',
-        location: 'Kampala HQ · Store B',
-        condition: 'Excellent',
-        icon: 'monitor',
-        status: 'Available',
-        serialNumber: 'DL-U2723-6104',
-        notes: 'USB-C 90W hub monitor in padded flight case.',
-        createdAt: addHoursIso(now, -24 * 38),
-      },
-    ],
-    bookings: [
-      {
-        id: 'BK-2408',
-        assetId: 'ast-mbp-01',
-        assetName: 'MacBook Pro 16" M3 Max',
-        assetTag: 'KLA-LPT-014',
-        requesterId: 'usr-samuel',
-        requesterName: 'Samuel Kigozi',
-        requesterEmail: 'samuel.kigozi@acme.org',
-        requesterPhone: '+256 772 418 920',
-        department: 'Field Engineering',
-        start: addDaysIsoDate(now, -6),
-        startTime: '08:00',
-        end: addDaysIsoDate(now, -1),
-        endTime: '17:00',
-        purpose: 'Jinja solar telemetry firmware calibration and data export.',
-        status: 'Issued',
-        createdAt: addHoursIso(now, -24 * 7),
-        approvedAt: addHoursIso(now, -24 * 7 + 4),
-        issuedAt: addHoursIso(now, -24 * 6),
-        decisionBy: 'Maya Okello',
-      },
-      {
-        id: 'BK-2409',
-        assetId: 'ast-rode-04',
-        assetName: 'Rode Wireless PRO Interview Kit',
-        assetTag: 'KLA-AUD-019',
-        requesterId: 'usr-grace',
-        requesterName: 'Grace Namuli',
-        requesterEmail: 'grace.namuli@acme.org',
-        requesterPhone: '+256 752 619 402',
-        department: 'Communications',
-        start: addDaysIsoDate(now, -2),
-        startTime: '08:30',
-        end: addDaysIsoDate(now, 2),
-        endTime: '16:30',
-        purpose: 'Stakeholder documentary interviews across Wakiso district.',
-        status: 'Issued',
-        createdAt: addHoursIso(now, -24 * 3),
-        approvedAt: addHoursIso(now, -24 * 3 + 6),
-        issuedAt: addHoursIso(now, -24 * 2),
-        decisionBy: 'Maya Okello',
-      },
-      {
-        id: 'BK-2410',
-        assetId: 'ast-sony-02',
-        assetName: 'Sony FX3 Cinema Camera Kit',
-        assetTag: 'KLA-CAM-008',
-        requesterId: 'usr-grace',
-        requesterName: 'Grace Namuli',
-        requesterEmail: 'grace.namuli@acme.org',
-        requesterPhone: '+256 752 619 402',
-        department: 'Communications',
-        start: addDaysIsoDate(now, 1),
-        startTime: '08:00',
-        end: addDaysIsoDate(now, 4),
-        endTime: '17:00',
-        purpose: 'Annual impact film production at Lubaga Hospital.',
-        status: 'Approved',
-        createdAt: addHoursIso(now, -32),
-        approvedAt: addHoursIso(now, -24),
-        decisionBy: 'Maya Okello',
-      },
-      {
-        id: 'BK-2411',
-        assetId: 'ast-star-05',
-        assetName: 'Starlink Flat High-Performance Kit',
-        assetTag: 'KLA-NET-004',
-        requesterId: 'usr-amina',
-        requesterName: 'Amina Nakato',
-        requesterEmail: 'amina.nakato@acme.org',
-        requesterPhone: '+256 782 553 190',
-        department: 'Research & M&E',
-        start: addDaysIsoDate(now, 2),
-        startTime: '07:30',
-        end: addDaysIsoDate(now, 5),
-        endTime: '18:00',
-        purpose: 'Remote baseline survey uplink in outreach cluster.',
-        status: 'Pending approval',
-        createdAt: addHoursIso(now, -6),
-      },
-      {
-        id: 'BK-2412',
-        assetId: 'ast-proj-03',
-        assetName: 'Epson EB-L530U Laser Projector',
-        assetTag: 'KLA-PRJ-003',
-        requesterId: 'usr-samuel',
-        requesterName: 'Samuel Kigozi',
-        requesterEmail: 'samuel.kigozi@acme.org',
-        requesterPhone: '+256 772 418 920',
-        department: 'Field Engineering',
-        start: addDaysIsoDate(now, 3),
-        startTime: '09:00',
-        end: addDaysIsoDate(now, 3),
-        endTime: '13:00',
-        purpose: 'Morning clinical operations briefing & engineering review.',
-        status: 'Pending approval',
-        createdAt: addHoursIso(now, -3),
-      },
-      {
-        id: 'BK-2405',
-        assetId: 'ast-ipad-06',
-        assetName: 'iPad Pro 13" Survey Tablet',
-        assetTag: 'KLA-TAB-021',
-        requesterId: 'usr-amina',
-        requesterName: 'Amina Nakato',
-        requesterEmail: 'amina.nakato@acme.org',
-        requesterPhone: '+256 782 553 190',
-        department: 'Research & M&E',
-        start: addDaysIsoDate(now, -16),
-        startTime: '08:00',
-        end: addDaysIsoDate(now, -12),
-        endTime: '17:00',
-        purpose: 'Household GIS parcel verification in Mbale.',
-        status: 'Returned',
-        returnRemarks: 'Tablet screen clean, protective case and charger verified.',
-        createdAt: addHoursIso(now, -24 * 17),
-        approvedAt: addHoursIso(now, -24 * 17 + 5),
-        issuedAt: addHoursIso(now, -24 * 16),
-        returnedAt: addHoursIso(now, -24 * 12),
-        decisionBy: 'David Ochieng',
-      },
-      {
-        id: 'BK-2404',
-        assetId: 'ast-mon-08',
-        assetName: 'Dell UltraSharp 27" 4K Reference Monitor',
-        assetTag: 'KLA-MON-011',
-        requesterId: 'usr-grace',
-        requesterName: 'Grace Namuli',
-        requesterEmail: 'grace.namuli@acme.org',
-        requesterPhone: '+256 752 619 402',
-        department: 'Communications',
-        start: addDaysIsoDate(now, -23),
-        startTime: '08:00',
-        end: addDaysIsoDate(now, -19),
-        endTime: '17:00',
-        purpose: 'Color grading for regional partner showcase.',
-        status: 'Returned',
-        returnRemarks: 'Flight case latches intact, USB-C hub cable included.',
-        createdAt: addHoursIso(now, -24 * 25),
-        approvedAt: addHoursIso(now, -24 * 24 + 8),
-        issuedAt: addHoursIso(now, -24 * 23),
-        returnedAt: addHoursIso(now, -24 * 19),
-        decisionBy: 'Maya Okello',
-      },
-      {
-        id: 'BK-2403',
-        assetId: 'ast-star-05',
-        assetName: 'Starlink Flat High-Performance Kit',
-        assetTag: 'KLA-NET-004',
-        requesterId: 'usr-samuel',
-        requesterName: 'Samuel Kigozi',
-        requesterEmail: 'samuel.kigozi@acme.org',
-        requesterPhone: '+256 772 418 920',
-        department: 'Field Engineering',
-        start: addDaysIsoDate(now, -32),
-        startTime: '08:00',
-        end: addDaysIsoDate(now, -28),
-        endTime: '17:00',
-        purpose: 'Backup connectivity for outreach clinic audit.',
-        status: 'Returned',
-        returnRemarks: 'DC inverter tested after return; ready for next deployment.',
-        createdAt: addHoursIso(now, -24 * 34),
-        approvedAt: addHoursIso(now, -24 * 34 + 30),
-        issuedAt: addHoursIso(now, -24 * 32),
-        returnedAt: addHoursIso(now, -24 * 28),
-        decisionBy: 'Maya Okello',
-      },
-      {
-        id: 'BK-2402',
-        assetId: 'ast-drone-07',
-        assetName: 'DJI Mavic 3 Enterprise Mapping Drone',
-        assetTag: 'KLA-UAV-002',
-        requesterId: 'usr-amina',
-        requesterName: 'Amina Nakato',
-        requesterEmail: 'amina.nakato@acme.org',
-        requesterPhone: '+256 782 553 190',
-        department: 'Research & M&E',
-        start: addDaysIsoDate(now, -10),
-        startTime: '09:00',
-        end: addDaysIsoDate(now, -8),
-        endTime: '16:00',
-        purpose: 'Wetland boundary orthomosaic capture.',
-        status: 'Rejected',
-        createdAt: addHoursIso(now, -24 * 12),
-        rejectedAt: addHoursIso(now, -24 * 11),
-        decisionBy: 'David Ochieng',
-        notes: 'Deferred pending scheduled gimbal maintenance.',
-      },
-    ],
-    notifications: [
-      {
-        id: 'ntf-1',
-        title: 'New booking awaits approval',
-        message: 'Samuel Kigozi requested Epson EB-L530U Laser Projector (BK-2412).',
-        type: 'booking',
-        read: false,
-        createdAt: addHoursIso(now, -3),
-        relatedBookingId: 'BK-2412',
-      },
-      {
-        id: 'ntf-2',
-        title: 'Field connectivity request',
-        message: 'Amina Nakato requested Starlink Flat High-Performance Kit (BK-2411).',
-        type: 'booking',
-        read: false,
-        createdAt: addHoursIso(now, -6),
-        relatedBookingId: 'BK-2411',
-      },
-      {
-        id: 'ntf-3',
-        title: 'Overdue return alert',
-        message: 'MacBook Pro 16" M3 Max (BK-2408) passed its scheduled return date.',
-        type: 'return',
-        read: false,
-        createdAt: addHoursIso(now, -12),
-        relatedBookingId: 'BK-2408',
-      },
-      {
-        id: 'ntf-4',
-        userId: 'usr-grace',
-        title: 'Booking approved',
-        message: 'Sony FX3 Cinema Camera Kit (BK-2410) was approved for Grace Namuli.',
-        type: 'approval',
-        read: true,
-        createdAt: addHoursIso(now, -24),
-        relatedBookingId: 'BK-2410',
-      },
-    ],
-    auditEvents: [
-      {
-        id: 'aud-1',
-        action: 'booking.created',
-        actorId: 'usr-samuel',
-        actorName: 'Samuel Kigozi',
-        actorEmail: 'samuel.kigozi@acme.org',
-        targetType: 'booking',
-        targetId: 'BK-2412',
-        details: 'Requested Epson EB-L530U Laser Projector for Morning clinical operations briefing & engineering review.',
-        createdAt: addHoursIso(now, -3),
-      },
-      {
-        id: 'aud-2',
-        action: 'booking.created',
-        actorId: 'usr-amina',
-        actorName: 'Amina Nakato',
-        actorEmail: 'amina.nakato@acme.org',
-        targetType: 'booking',
-        targetId: 'BK-2411',
-        details: 'Requested Starlink Flat High-Performance Kit for Remote baseline survey uplink in outreach cluster.',
-        createdAt: addHoursIso(now, -6),
-      },
-      {
-        id: 'aud-3',
-        action: 'booking.status_changed',
-        actorId: 'usr-maya',
-        actorName: 'Maya Okello',
-        actorEmail: 'maya.okello@acme.org',
-        targetType: 'booking',
-        targetId: 'BK-2410',
-        details: 'Changed BK-2410 status from Pending approval to Approved.',
-        createdAt: addHoursIso(now, -24),
-      },
-      {
-        id: 'aud-4',
-        action: 'booking.status_changed',
-        actorId: 'usr-maya',
-        actorName: 'Maya Okello',
-        actorEmail: 'maya.okello@acme.org',
-        targetType: 'booking',
-        targetId: 'BK-2409',
-        details: 'Issued Rode Wireless PRO Interview Kit (BK-2409) to Grace Namuli.',
-        createdAt: addHoursIso(now, -48),
-      },
-      {
-        id: 'aud-5',
-        action: 'asset.updated',
-        actorId: 'usr-david',
-        actorName: 'David Ochieng',
-        actorEmail: 'david.ochieng@acme.org',
-        targetType: 'asset',
-        targetId: 'ast-drone-07',
-        details: 'Flagged DJI Mavic 3 Enterprise Mapping Drone as Maintenance.',
-        createdAt: addHoursIso(now, -24 * 11),
-      },
-    ],
+    assets: [],
+    bookings: [],
+    notifications: [],
+    auditEvents: [],
   };
 }
 
 function loadLocalStore(): LocalStore {
   try {
+    for (const oldKey of LEGACY_STORAGE_KEYS) {
+      if (window.localStorage.getItem(oldKey) !== null) {
+        window.localStorage.removeItem(oldKey);
+      }
+    }
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as LocalStore;
-      let changed = false;
-      const ntf4 = parsed.notifications?.find((n) => n.id === 'ntf-4');
-      if (ntf4 && !ntf4.userId) {
-        ntf4.userId = 'usr-grace';
-        changed = true;
-      }
-      if (!Array.isArray(parsed.departments) || parsed.departments.length === 0) {
-        const nowIso = new Date().toISOString();
-        const map = new Map<string, Department>();
-        for (const dep of DEFAULT_DEPARTMENTS) {
-          map.set(dep.name.toLowerCase(), { ...dep, createdAt: nowIso });
+      const parsed = JSON.parse(raw) as Partial<LocalStore> | null;
+      if (parsed && typeof parsed === 'object') {
+        const usersList =
+          Array.isArray(parsed.users) && parsed.users.length > 0
+            ? parsed.users
+            : [createDefaultLocalAdmin()];
+        const normalized: LocalStore = {
+          departments: Array.isArray(parsed.departments) ? parsed.departments : [],
+          users: usersList,
+          otps: Array.isArray(parsed.otps) ? parsed.otps : [],
+          assets: Array.isArray(parsed.assets) ? parsed.assets : [],
+          bookings: Array.isArray(parsed.bookings) ? parsed.bookings : [],
+          notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
+          auditEvents: Array.isArray(parsed.auditEvents) ? parsed.auditEvents : [],
+        };
+        const changed =
+          !Array.isArray(parsed.departments) ||
+          !Array.isArray(parsed.users) ||
+          parsed.users.length === 0 ||
+          !Array.isArray(parsed.otps) ||
+          !Array.isArray(parsed.assets) ||
+          !Array.isArray(parsed.bookings) ||
+          !Array.isArray(parsed.notifications) ||
+          !Array.isArray(parsed.auditEvents);
+        if (changed) {
+          saveLocalStore(normalized);
         }
-        for (const u of parsed.users || []) {
-          const clean = u.department?.trim();
-          if (clean && !map.has(clean.toLowerCase())) {
-            map.set(clean.toLowerCase(), {
-              id: `dep-${Date.now().toString(36)}-${map.size}`,
-              name: clean,
-              createdAt: nowIso,
-            });
-          }
-        }
-        parsed.departments = Array.from(map.values());
-        changed = true;
+        return normalized;
       }
-      if (changed) {
-        saveLocalStore(parsed);
-      }
-      return parsed;
     }
   } catch {
-    // Ignore storage read errors and fall back to fresh seed
+    // Ignore storage read errors and fall back to clean initial store
   }
-  const seeded = createInitialLocalStore();
-  saveLocalStore(seeded);
-  return seeded;
+  const initial = createInitialLocalStore();
+  saveLocalStore(initial);
+  return initial;
 }
 
 function saveLocalStore(store: LocalStore): void {
@@ -648,7 +208,15 @@ function requireLocalSession(): User {
   if (!memorySession) {
     throw new ApiError('Authentication required.', 401);
   }
-  return memorySession.user;
+  const store = loadLocalStore();
+  const freshUser = store.users.find((u) => u.id === memorySession!.user.id);
+  if (!freshUser || freshUser.status !== 'Active') {
+    memorySession = null;
+    throw new ApiError('User account is no longer active.', 401);
+  }
+  const publicUser = stripPassword(freshUser);
+  memorySession.user = publicUser;
+  return publicUser;
 }
 
 function requireLocalAdmin(): User {
@@ -728,7 +296,7 @@ function computeLocalReport(store: LocalStore, period: '8w' | 'all'): ReportSumm
   const returned = scopedBookings.filter((b) => b.status === 'Returned');
   const onTimeCount = returned.filter((b) => {
     if (!b.returnedAt) return true;
-    return b.returnedAt.slice(0, 10) <= b.end;
+    return getLocalIsoDateFromIso(b.returnedAt) <= b.end;
   }).length;
   const onTimeReturnRate = returned.length > 0 ? Math.round((onTimeCount / returned.length) * 100) : 100;
 
@@ -742,7 +310,7 @@ function computeLocalReport(store: LocalStore, period: '8w' | 'all'): ReportSumm
       return ts > bucketStart.getTime() && ts <= bucketEnd.getTime();
     });
     const onTime = matches.filter(
-      (b) => b.status === 'Returned' && (!b.returnedAt || b.returnedAt.slice(0, 10) <= b.end),
+      (b) => b.status === 'Returned' && (!b.returnedAt || getLocalIsoDateFromIso(b.returnedAt) <= b.end),
     ).length;
     weeklyTrend.push({ weekLabel: label, count: matches.length, returnedOnTime: onTime });
   }
@@ -763,6 +331,8 @@ function computeLocalReport(store: LocalStore, period: '8w' | 'all'): ReportSumm
     period,
     bookingsThisMonth,
     totalBookings: scopedBookings.length,
+    decidedCount: decided.length,
+    returnedCount: returned.length,
     averageTatHours,
     approvalRate,
     under24hCount,
@@ -805,16 +375,25 @@ async function requestWithFallback<T>(
       headers,
     });
 
-    const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
     if (!res.ok) {
-      throw new ApiError(data.error || `Request failed (${res.status})`, res.status);
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new ApiError(errData.error || `Request failed (${res.status})`, res.status);
+    }
+
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      throw new Error('Unexpected non-JSON API response');
+    }
+    const data = (await res.json()) as { error?: string } & T;
+    if (!data || typeof data !== 'object') {
+      throw new Error('Invalid JSON response payload');
     }
     return data;
   } catch (err) {
     if (err instanceof ApiError) {
       throw err;
     }
-    // Network / unreachable API server -> fall back to preview local store
+    // Network / unreachable API server / HTML fallback -> fall back to local store
     return localFallback();
   }
 }
@@ -927,11 +506,142 @@ export const api = {
       return memorySession;
     },
 
-    async loginDemo(portal: PortalType = 'admin'): Promise<AuthSession> {
-      if (portal === 'admin') {
-        return api.auth.login('maya.okello@acme.org', 'demo-password', 'admin');
+    async getBootstrapStatus(): Promise<BootstrapStatus> {
+      const data = await requestWithFallback<Partial<BootstrapStatus>>(
+        '/api/auth/bootstrap-status',
+        { method: 'GET' },
+        () => {
+          const store = loadLocalStore();
+          return {
+            hasAdmin: store.users.some((u) => u.role === 'admin' && u.status === 'Active'),
+            hasUsers: store.users.length > 0,
+          };
+        },
+      );
+      if (typeof data?.hasAdmin === 'boolean') {
+        return {
+          hasAdmin: data.hasAdmin,
+          hasUsers: Boolean(data.hasUsers),
+        };
       }
-      return api.auth.login('samuel.kigozi@acme.org', 'demo-password', 'user', '+256 772 418 920');
+      const store = loadLocalStore();
+      return {
+        hasAdmin: store.users.some((u) => u.role === 'admin' && u.status === 'Active'),
+        hasUsers: store.users.length > 0,
+      };
+    },
+
+    async setupAdmin(payload: SetupAdminPayload): Promise<AuthSession> {
+      const cleanName = payload.name.trim();
+      const cleanDept = payload.department.trim();
+      const cleanPhone = normalizePhone(payload.phone);
+      const cleanEmail = payload.email.trim().toLowerCase();
+      const cleanPass = payload.password;
+
+      if (cleanName.length < 2 || cleanDept.length < 2 || !cleanEmail.includes('@') || cleanPass.length < 6) {
+        throw new ApiError(
+          'Enter full name, department, valid work email, and a password of at least 6 characters.',
+          400,
+        );
+      }
+      if (cleanPhone && !isValidPhone(cleanPhone)) {
+        throw new ApiError('Enter a valid phone number (at least 7 digits).', 400);
+      }
+
+      if (API_BASE) {
+        try {
+          const res = await fetch(`${API_BASE}/api/auth/setup-admin`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: cleanName,
+              department: cleanDept,
+              ...(cleanPhone ? { phone: cleanPhone } : {}),
+              email: cleanEmail,
+              password: cleanPass,
+            }),
+          });
+          const data = (await res.json().catch(() => ({}))) as {
+            error?: string;
+            token?: string;
+            expiresAt?: string;
+            user?: User;
+            portal?: PortalType;
+          };
+          if (!res.ok) {
+            throw new ApiError(data.error || 'Unable to set up administrator.', res.status);
+          }
+          if (data.token && data.user && data.expiresAt) {
+            memorySession = {
+              token: data.token,
+              user: data.user,
+              expiresAt: data.expiresAt,
+              mode: 'api',
+              portal: data.portal || 'admin',
+            };
+            return memorySession;
+          }
+        } catch (err) {
+          if (err instanceof ApiError) throw err;
+        }
+      }
+
+      const store = loadLocalStore();
+      if (store.users.some((u) => u.role === 'admin' && u.status === 'Active')) {
+        throw new ApiError(
+          'An active administrator account already exists. Please sign in normally.',
+          409,
+        );
+      }
+      if (store.users.some((u) => u.email.toLowerCase() === cleanEmail)) {
+        throw new ApiError('An account with this email already exists.', 409);
+      }
+
+      const nowIso = new Date().toISOString();
+      const adminUser: LocalUserRecord = {
+        id: `usr-${Date.now().toString(36)}`,
+        name: cleanName,
+        email: cleanEmail,
+        phone: cleanPhone || undefined,
+        password: cleanPass,
+        role: 'admin',
+        department: cleanDept,
+        status: 'Active',
+        avatarInitials: makeInitials(cleanName),
+        createdAt: nowIso,
+      };
+
+      store.users.push(adminUser);
+      if (!store.departments.some((d) => d.name.toLowerCase() === cleanDept.toLowerCase())) {
+        store.departments.push({
+          id: `dep-${Date.now().toString(36)}`,
+          name: cleanDept,
+          createdAt: nowIso,
+        });
+      }
+
+      const publicUser = stripPassword(adminUser);
+      store.auditEvents.unshift({
+        id: `aud-${Date.now().toString(36)}`,
+        action: 'user.activated',
+        actorId: publicUser.id,
+        actorName: publicUser.name,
+        actorEmail: publicUser.email,
+        targetType: 'user',
+        targetId: publicUser.id,
+        details: `Initialized primary administrator account for ${publicUser.email} (${cleanDept}).`,
+        createdAt: nowIso,
+      });
+      saveLocalStore(store);
+
+      memorySession = {
+        token: `local-${Math.random().toString(36).slice(2)}`,
+        user: publicUser,
+        expiresAt: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
+        mode: 'local',
+        portal: 'admin',
+      };
+      return memorySession;
     },
 
     async register(payload: RegisterPayload): Promise<RegisterResponse> {
@@ -1137,7 +847,7 @@ export const api = {
           return { users: store.users.map(stripPassword) };
         },
       );
-      return data.users;
+      return Array.isArray(data?.users) ? data.users : [];
     },
 
     async invite(payload: InviteUserPayload): Promise<User> {
@@ -1149,9 +859,13 @@ export const api = {
           const cleanName = payload.name.trim();
           const cleanEmail = payload.email.trim().toLowerCase();
           const cleanPhone = normalizePhone(payload.phone);
+          const cleanPass = typeof payload.password === 'string' ? payload.password.trim() : '';
           const cleanDept = payload.department.trim();
           if (cleanName.length < 2 || !cleanEmail.includes('@') || cleanDept.length < 2) {
             throw new ApiError('Provide full name, valid email, role, and department.', 400);
+          }
+          if (cleanPass && cleanPass.length < 6) {
+            throw new ApiError('Initial password must be at least 6 characters.', 400);
           }
           if (cleanPhone && !isValidPhone(cleanPhone)) {
             throw new ApiError('Enter a valid phone number (at least 7 digits).', 400);
@@ -1167,7 +881,7 @@ export const api = {
             name: cleanName,
             email: cleanEmail,
             phone: cleanPhone || undefined,
-            password: 'demo-password',
+            password: cleanPass || `${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`,
             role: payload.role === 'admin' ? 'admin' : 'user',
             department: cleanDept,
             status: 'Active',
@@ -1256,6 +970,15 @@ export const api = {
               target.phone = nextPhone;
               changes.push(`phone=${nextPhone || 'cleared'}`);
             }
+          }
+
+          if (typeof patch.password === 'string' && patch.password.trim()) {
+            const cleanPass = patch.password.trim();
+            if (cleanPass.length < 6) {
+              throw new ApiError('Password must be at least 6 characters.', 400);
+            }
+            target.password = cleanPass;
+            changes.push('password=reset');
           }
 
           if (patch.role) {
@@ -1358,7 +1081,7 @@ export const api = {
           return { departments: sorted };
         },
       );
-      return data.departments;
+      return Array.isArray(data?.departments) ? data.departments : [];
     },
 
     async create(payload: CreateDepartmentPayload): Promise<Department> {
@@ -1419,9 +1142,6 @@ export const api = {
           const store = loadLocalStore();
           const idx = store.departments.findIndex((d) => d.id === id);
           if (idx === -1) throw new ApiError('Department not found.', 404);
-          if (store.departments.length <= 1) {
-            throw new ApiError('At least one hospital department must remain.', 400);
-          }
 
           const [removed] = store.departments.splice(idx, 1);
           store.auditEvents.unshift({
@@ -1452,7 +1172,7 @@ export const api = {
           return { assets: loadLocalStore().assets };
         },
       );
-      return data.assets;
+      return Array.isArray(data?.assets) ? data.assets : [];
     },
 
     async create(payload: CreateAssetPayload): Promise<Asset> {
@@ -1612,7 +1332,7 @@ export const api = {
           return { bookings };
         },
       );
-      return data.bookings;
+      return Array.isArray(data?.bookings) ? data.bookings : [];
     },
 
     async create(payload: CreateBookingPayload): Promise<Booking> {
@@ -1627,8 +1347,14 @@ export const api = {
           const endTime =
             payload.endTime && isValidTimeStr(payload.endTime) ? payload.endTime : '17:00';
 
-          if (!payload.assetId || !payload.start || !payload.end) {
+          if (!payload.assetId || !isValidIsoDate(payload.start) || !isValidIsoDate(payload.end)) {
             throw new ApiError('Select an asset and valid start and return dates.', 400);
+          }
+          if (payload.startTime && !isValidTimeStr(payload.startTime)) {
+            throw new ApiError('Provide a valid start time (HH:MM).', 400);
+          }
+          if (payload.endTime && !isValidTimeStr(payload.endTime)) {
+            throw new ApiError('Provide a valid return time (HH:MM).', 400);
           }
           if (toWindowMs(payload.end, endTime, '17:00') <= toWindowMs(payload.start, startTime, '08:00')) {
             throw new ApiError('Return date & time must be after the start date & time.', 400);
@@ -1669,7 +1395,7 @@ export const api = {
           const maxBookingNum = store.bookings.reduce((max, b) => {
             const match = /^BK-(\d+)$/.exec(b.id);
             return match ? Math.max(max, Number(match[1])) : max;
-          }, 2412);
+          }, 1000);
 
           const booking: Booking = {
             id: `BK-${maxBookingNum + 1}`,
@@ -1845,7 +1571,7 @@ export const api = {
           return { notifications: list };
         },
       );
-      return data.notifications;
+      return Array.isArray(data?.notifications) ? data.notifications : [];
     },
 
     async markRead(id: string): Promise<AppNotification> {
@@ -1900,7 +1626,7 @@ export const api = {
           return { auditEvents: list };
         },
       );
-      return data.auditEvents;
+      return Array.isArray(data?.auditEvents) ? data.auditEvents : [];
     },
   },
 

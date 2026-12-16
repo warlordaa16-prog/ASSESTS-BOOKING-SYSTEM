@@ -2,6 +2,7 @@ import type { AppNotification } from '../types';
 
 const OPT_IN_KEY = 'lubaga_phone_alerts_optin_v1';
 const SEEN_PREFIX = 'lubaga_notified_ids_v1:';
+const SEEN_INIT_PREFIX = 'lubaga_notified_init_v1:';
 
 export type DevicePermissionState = NotificationPermission | 'unsupported';
 
@@ -30,6 +31,22 @@ export function setDeviceAlertsPreference(enabled: boolean): void {
   }
 }
 
+function hasInitializedUser(userId: string): boolean {
+  try {
+    return window.localStorage.getItem(`${SEEN_INIT_PREFIX}${userId}`) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function markInitializedUser(userId: string): void {
+  try {
+    window.localStorage.setItem(`${SEEN_INIT_PREFIX}${userId}`, '1');
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 function loadSeenIds(userId: string): Set<string> {
   try {
     const raw = window.localStorage.getItem(`${SEEN_PREFIX}${userId}`);
@@ -45,6 +62,7 @@ function saveSeenIds(userId: string, ids: Set<string>): void {
   try {
     const trimmed = Array.from(ids).slice(-120);
     window.localStorage.setItem(`${SEEN_PREFIX}${userId}`, JSON.stringify(trimmed));
+    markInitializedUser(userId);
   } catch {
     // Ignore storage quota errors
   }
@@ -136,9 +154,9 @@ export async function dispatchNewDeviceNotifications(
   notifications: AppNotification[],
 ): Promise<AppNotification[]> {
   const seen = loadSeenIds(userId);
-  const firstRunForUser = seen.size === 0;
+  const firstRunForUser = !hasInitializedUser(userId) && seen.size === 0;
 
-  if (firstRunForUser && notifications.length > 0) {
+  if (firstRunForUser) {
     seedSeenNotificationIds(userId, notifications);
     return [];
   }

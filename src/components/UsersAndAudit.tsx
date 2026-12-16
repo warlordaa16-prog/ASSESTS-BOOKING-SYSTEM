@@ -57,7 +57,8 @@ export function UsersPage({
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
-  const [department, setDepartment] = useState(departments[0]?.name || 'Field Engineering');
+  const [invitePassword, setInvitePassword] = useState('');
+  const [department, setDepartment] = useState(departments[0]?.name || '');
   const [role, setRole] = useState<UserRole>('user');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -75,6 +76,7 @@ export function UsersPage({
   const [editName, setEditName] = useState('');
   const [editEmail, setEditEmail] = useState('');
   const [editPhone, setEditPhone] = useState('');
+  const [editPassword, setEditPassword] = useState('');
   const [editDept, setEditDept] = useState('');
   const [editRole, setEditRole] = useState<UserRole>('user');
   const [editStatus, setEditStatus] = useState<UserStatus>('Active');
@@ -130,13 +132,25 @@ export function UsersPage({
   const handleInvite = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (invitePassword.trim() && invitePassword.trim().length < 6) {
+      setError('Initial password must be at least 6 characters (or leave blank).');
+      return;
+    }
     setSubmitting(true);
     try {
-      await onInviteUser({ name, email, phone: phone.trim() || undefined, role, department });
+      await onInviteUser({
+        name,
+        email,
+        phone: phone.trim() || undefined,
+        password: invitePassword.trim() || undefined,
+        role,
+        department,
+      });
       setShowInvite(false);
       setName('');
       setEmail('');
       setPhone('');
+      setInvitePassword('');
       setRole('user');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to invite member.');
@@ -186,6 +200,7 @@ export function UsersPage({
     setEditName(user.name);
     setEditEmail(user.email);
     setEditPhone(user.phone || '');
+    setEditPassword('');
     setEditDept(user.department);
     setEditRole(user.role);
     setEditStatus(user.status);
@@ -196,18 +211,24 @@ export function UsersPage({
     e.preventDefault();
     if (!editTarget) return;
     setEditError(null);
+    if (editPassword.trim() && editPassword.trim().length < 6) {
+      setEditError('Reset password must be at least 6 characters (or leave blank).');
+      return;
+    }
     setEditSubmitting(true);
     try {
       const ok = await onUpdateUser(editTarget.id, {
         name: editName.trim(),
         email: editEmail.trim(),
         phone: editPhone.trim(),
+        ...(editPassword.trim() ? { password: editPassword.trim() } : {}),
         department: editDept.trim(),
         role: editRole,
         status: editStatus,
       });
       if (ok) {
         setEditTarget(null);
+        setEditPassword('');
       }
     } catch (err) {
       setEditError(err instanceof ApiError ? err.message : 'Unable to update account.');
@@ -292,7 +313,10 @@ export function UsersPage({
                   type="text"
                   className="af-input"
                   value={deptName}
-                  onChange={(e) => setDeptName(e.target.value)}
+                  onChange={(e) => {
+                    setDeptName(e.target.value);
+                    if (deptError) setDeptError(null);
+                  }}
                   placeholder="e.g. Surgical Ward B"
                   required
                 />
@@ -307,7 +331,10 @@ export function UsersPage({
                   type="text"
                   className="af-input tabular-nums"
                   value={deptCode}
-                  onChange={(e) => setDeptCode(e.target.value.toUpperCase())}
+                  onChange={(e) => {
+                    setDeptCode(e.target.value.toUpperCase());
+                    if (deptError) setDeptError(null);
+                  }}
                   placeholder="SURG-B"
                   maxLength={12}
                 />
@@ -323,60 +350,65 @@ export function UsersPage({
               </button>
             </form>
 
-            <div className="af-dept-grid">
-              {departments.map((dep) => {
-                const memberCount = users.filter(
-                  (u) => u.department.toLowerCase() === dep.name.toLowerCase(),
-                ).length;
-                const confirming = confirmDeptDeleteId === dep.id;
+            {departments.length === 0 ? (
+              <div className="af-empty">
+                No departments registered yet. Add your first hospital department above.
+              </div>
+            ) : (
+              <div className="af-dept-grid">
+                {departments.map((dep) => {
+                  const memberCount = users.filter(
+                    (u) => u.department.toLowerCase() === dep.name.toLowerCase(),
+                  ).length;
+                  const confirming = confirmDeptDeleteId === dep.id;
 
-                return (
-                  <div key={dep.id} className="af-dept-chip">
-                    <div style={{ minWidth: 0 }}>
-                      <div className="af-cell-title" style={{ fontSize: '0.86rem' }}>
-                        {dep.name}
-                        {dep.code && <span className="af-dept-code">{dep.code}</span>}
+                  return (
+                    <div key={dep.id} className="af-dept-chip">
+                      <div style={{ minWidth: 0 }}>
+                        <div className="af-cell-title" style={{ fontSize: '0.86rem' }}>
+                          {dep.name}
+                          {dep.code && <span className="af-dept-code">{dep.code}</span>}
+                        </div>
+                        <div className="af-cell-sub tabular-nums">
+                          {memberCount} member{memberCount === 1 ? '' : 's'}
+                        </div>
                       </div>
-                      <div className="af-cell-sub tabular-nums">
-                        {memberCount} member{memberCount === 1 ? '' : 's'}
-                      </div>
+
+                      {confirming ? (
+                        <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                          <button
+                            type="button"
+                            className="af-btn af-btn-secondary af-btn-sm"
+                            disabled={deletingDeptId === dep.id}
+                            onClick={() => setConfirmDeptDeleteId(null)}
+                          >
+                            No
+                          </button>
+                          <button
+                            type="button"
+                            className="af-btn af-btn-danger af-btn-sm"
+                            disabled={deletingDeptId === dep.id}
+                            onClick={() => handleDeleteDept(dep.id)}
+                          >
+                            {deletingDeptId === dep.id ? '...' : 'Delete'}
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="af-icon-btn"
+                          style={{ width: 34, height: 34 }}
+                          aria-label={`Delete department ${dep.name}`}
+                          onClick={() => setConfirmDeptDeleteId(dep.id)}
+                        >
+                          <Trash2 size={15} color="#fca5a5" />
+                        </button>
+                      )}
                     </div>
-
-                    {confirming ? (
-                      <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                        <button
-                          type="button"
-                          className="af-btn af-btn-secondary af-btn-sm"
-                          disabled={deletingDeptId === dep.id}
-                          onClick={() => setConfirmDeptDeleteId(null)}
-                        >
-                          No
-                        </button>
-                        <button
-                          type="button"
-                          className="af-btn af-btn-danger af-btn-sm"
-                          disabled={deletingDeptId === dep.id}
-                          onClick={() => handleDeleteDept(dep.id)}
-                        >
-                          {deletingDeptId === dep.id ? '...' : 'Delete'}
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        className="af-icon-btn"
-                        style={{ width: 34, height: 34 }}
-                        aria-label={`Delete department ${dep.name}`}
-                        disabled={departments.length <= 1}
-                        onClick={() => setConfirmDeptDeleteId(dep.id)}
-                      >
-                        <Trash2 size={15} color="#fca5a5" />
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </section>
       )}
@@ -411,7 +443,14 @@ export function UsersPage({
               </tr>
             </thead>
             <tbody>
-              {filtered.map((user) => (
+              {filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={isAdmin ? 5 : 4}>
+                    <div className="af-empty">No staff accounts match your filter.</div>
+                  </td>
+                </tr>
+              ) : (
+                filtered.map((user) => (
                 <tr key={user.id}>
                   <td>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -511,13 +550,17 @@ export function UsersPage({
                     </td>
                   )}
                 </tr>
-              ))}
+              ))
+              )}
             </tbody>
           </table>
         </div>
 
         <div className="af-mobile-card-list">
-          {filtered.map((user) => (
+          {filtered.length === 0 ? (
+            <div className="af-empty">No staff accounts match your filter.</div>
+          ) : (
+            filtered.map((user) => (
             <article key={user.id} className="af-mobile-record-card">
               <div className="af-mobile-record-top">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -578,7 +621,8 @@ export function UsersPage({
                 </div>
               )}
             </article>
-          ))}
+          ))
+          )}
         </div>
       </section>
 
@@ -628,7 +672,7 @@ export function UsersPage({
                     className="af-input"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="e.g. Peter Ssemakula"
+                    placeholder="Enter full name"
                     required
                   />
                 </div>
@@ -643,23 +687,40 @@ export function UsersPage({
                     className="af-input"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="peter.ssemakula@acme.org"
+                    placeholder="staff@lubagahospital.org"
                     required
                   />
                 </div>
 
-                <div className="af-field">
-                  <label className="af-label" htmlFor="inv-phone">
-                    Phone number (optional)
-                  </label>
-                  <input
-                    id="inv-phone"
-                    type="tel"
-                    className="af-input"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="+256 772 000 000"
-                  />
+                <div className="af-field-row">
+                  <div className="af-field">
+                    <label className="af-label" htmlFor="inv-phone">
+                      Phone number (optional)
+                    </label>
+                    <input
+                      id="inv-phone"
+                      type="tel"
+                      className="af-input"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="+256 7XX XXX XXX"
+                    />
+                  </div>
+
+                  <div className="af-field">
+                    <label className="af-label" htmlFor="inv-password">
+                      Initial password
+                    </label>
+                    <input
+                      id="inv-password"
+                      type="password"
+                      className="af-input"
+                      value={invitePassword}
+                      onChange={(e) => setInvitePassword(e.target.value)}
+                      placeholder="Min. 6 characters"
+                      minLength={6}
+                    />
+                  </div>
                 </div>
 
                 <div className="af-field-row">
@@ -703,6 +764,7 @@ export function UsersPage({
                         className="af-input"
                         value={department}
                         onChange={(e) => setDepartment(e.target.value)}
+                        placeholder="e.g. Diagnostics & Imaging"
                         required
                       />
                     )}
@@ -871,6 +933,21 @@ export function UsersPage({
                       <option value="Inactive">Inactive</option>
                     </select>
                   </div>
+                </div>
+
+                <div className="af-field">
+                  <label className="af-label" htmlFor="edit-user-password">
+                    Reset password (optional)
+                  </label>
+                  <input
+                    id="edit-user-password"
+                    type="password"
+                    className="af-input"
+                    value={editPassword}
+                    onChange={(e) => setEditPassword(e.target.value)}
+                    placeholder="Leave blank to keep current password"
+                    minLength={6}
+                  />
                 </div>
               </div>
 

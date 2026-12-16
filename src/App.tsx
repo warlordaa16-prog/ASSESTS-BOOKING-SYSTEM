@@ -216,8 +216,15 @@ export default function App() {
   const handleSignOut = async () => {
     setShowProfileMenu(false);
     setShowNotifPopover(false);
+    setMobileNavOpen(false);
     await api.auth.logout();
     setSession(null);
+    setAssets([]);
+    setBookings([]);
+    setUsers([]);
+    setDepartments([]);
+    setNotifications([]);
+    setAuditEvents([]);
     setActiveTab('overview');
   };
 
@@ -306,10 +313,9 @@ export default function App() {
       pushToast(`Updated account for ${updated.name}.`);
       if (session) {
         if (updated.id === session.user.id) {
-          setSession({ ...session, user: updated });
-        } else {
-          await loadWorkspaceData(session.user);
+          setSession((prev) => (prev ? { ...prev, user: updated } : prev));
         }
+        await loadWorkspaceData(updated.id === session.user.id ? updated : session.user);
       }
       return true;
     } catch (err) {

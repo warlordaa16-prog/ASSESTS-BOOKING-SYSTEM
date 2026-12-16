@@ -10,7 +10,7 @@ import type {
   User,
 } from '../types';
 import { ApiError } from '../services/mockApi';
-import { assetBadgeClass, AssetTypeIcon, bookingBadgeClass } from './AssetIcons';
+import { assetBadgeClass, AssetTypeIcon, bookingBadgeClass, formatBookingWindow } from './AssetIcons';
 
 interface AssetsProps {
   assets: Asset[];
@@ -40,9 +40,9 @@ export function Assets({
 
   // Add modal form state
   const [name, setName] = useState('');
-  const [category, setCategory] = useState('Workstations');
+  const [category, setCategory] = useState('');
   const [tag, setTag] = useState('');
-  const [location, setLocation] = useState('Kampala HQ · Store A');
+  const [location, setLocation] = useState('');
   const [condition, setCondition] = useState<AssetCondition>('Excellent');
   const [icon, setIcon] = useState<AssetIcon>('laptop');
   const [status, setStatus] = useState<AssetStatus>('Available');
@@ -104,7 +104,9 @@ export function Assets({
       });
       setShowAddModal(false);
       setName('');
+      setCategory('');
       setTag('');
+      setLocation('');
       setSerialNumber('');
       setNotes('');
     } catch (err) {
@@ -221,7 +223,13 @@ export function Assets({
 
         <div className="af-card-body">
           {filtered.length === 0 ? (
-            <div className="af-empty">No matching assets in inventory.</div>
+            <div className="af-empty">
+              {assets.length === 0
+                ? isAdmin
+                  ? 'No equipment registered in inventory yet. Click "Add asset" to enter your first item.'
+                  : 'No hospital equipment is registered in the catalog yet.'
+                : 'No matching assets in inventory.'}
+            </div>
           ) : (
             <div className="af-asset-grid">
               {filtered.map((asset) => (
@@ -330,7 +338,7 @@ export function Assets({
                     className="af-input"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="e.g. ThinkPad X1 Carbon Gen 12"
+                    placeholder="e.g. Portable Ultrasound Unit"
                     required
                   />
                 </div>
@@ -346,7 +354,7 @@ export function Assets({
                       className="af-input tabular-nums"
                       value={tag}
                       onChange={(e) => setTag(e.target.value.toUpperCase())}
-                      placeholder="KLA-LPT-032"
+                      placeholder="ULH-DEV-001"
                       required
                     />
                   </div>
@@ -361,6 +369,7 @@ export function Assets({
                       className="af-input"
                       value={category}
                       onChange={(e) => setCategory(e.target.value)}
+                      placeholder="e.g. Diagnostic Equipment"
                       required
                     />
                   </div>
@@ -376,6 +385,7 @@ export function Assets({
                     className="af-input"
                     value={location}
                     onChange={(e) => setLocation(e.target.value)}
+                    placeholder="e.g. Biomedical Store · Ward A"
                     required
                   />
                 </div>
@@ -570,7 +580,7 @@ export function Assets({
                               {b.id} · {b.requesterName}
                             </div>
                             <div className="af-cell-sub tabular-nums">
-                              {b.start} to {b.end} · {b.purpose}
+                              {formatBookingWindow(b)} · {b.purpose}
                             </div>
                           </div>
                           <span className={`af-badge ${bookingBadgeClass(b.status)}`}>
@@ -596,7 +606,7 @@ export function Assets({
                     gap: 10,
                   }}
                 >
-                  <span style={{ fontSize: '0.84rem', color: '#fecaca', fontWeight: 600 }}>
+                  <span className="af-alert af-alert-error" style={{ margin: 0, padding: '8px 12px' }}>
                     Delete {selectedAsset.name} ({selectedAsset.tag}) from inventory?
                   </span>
                   <div className="af-actions-row">
