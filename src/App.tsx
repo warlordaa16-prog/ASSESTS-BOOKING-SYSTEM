@@ -12,8 +12,11 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  Moon,
   Plus,
   Settings,
+  Sun,
+  Type,
   Users,
   X,
 } from 'lucide-react';
@@ -39,6 +42,7 @@ import {
   type DevicePermissionState,
 } from './services/deviceNotifications';
 import { api, ApiError } from './services/mockApi';
+import { useAppearance } from './services/preferences';
 import type {
   AppNotification,
   Asset,
@@ -84,6 +88,7 @@ const TAB_LABELS: Record<NavTab, string> = {
 };
 
 export default function App() {
+  const { theme, setTheme, toggleTheme, fontId, setFontId, fontFeed } = useAppearance();
   const [session, setSession] = useState<AuthSession | null>(() => api.auth.getSession());
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -563,6 +568,16 @@ export default function App() {
 
             <button
               type="button"
+              className="af-icon-btn"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            >
+              {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+            </button>
+
+            <button
+              type="button"
               className="af-btn af-btn-teal af-btn-sm af-new-booking-btn"
               onClick={() => {
                 setBookingModalAssetId(undefined);
@@ -692,6 +707,49 @@ export default function App() {
                     <div>
                       <div className="af-popover-title">{currentUser.name}</div>
                       <div className="af-cell-sub">{currentUser.email}</div>
+                    </div>
+                  </div>
+                  <div className="af-popover-pref-section">
+                    <span className="af-popover-pref-label">Theme Mode</span>
+                    <div className="af-theme-pill" style={{ width: '100%' }}>
+                      <button
+                        type="button"
+                        className={`af-theme-pill-btn ${theme === 'dark' ? 'active' : ''}`}
+                        style={{ flex: 1, minHeight: 32, padding: '0 8px' }}
+                        onClick={() => setTheme('dark')}
+                      >
+                        <Moon size={13} />
+                        <span>Dark</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={`af-theme-pill-btn ${theme === 'light' ? 'active' : ''}`}
+                        style={{ flex: 1, minHeight: 32, padding: '0 8px' }}
+                        onClick={() => setTheme('light')}
+                      >
+                        <Sun size={13} />
+                        <span>Light</span>
+                      </button>
+                    </div>
+
+                    <label className="af-popover-pref-label" htmlFor="popover-font-select">
+                      Font Feed
+                    </label>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <Type size={14} />
+                      <select
+                        id="popover-font-select"
+                        className="af-select"
+                        style={{ height: 34, fontSize: '0.78rem' }}
+                        value={fontId}
+                        onChange={(e) => setFontId(e.target.value)}
+                      >
+                        {fontFeed.map((font) => (
+                          <option key={font.id} value={font.id}>
+                            {font.name}
+                          </option>
+                        ))}
+                      </select>
                     </div>
                   </div>
                   <div className="af-menu-list">

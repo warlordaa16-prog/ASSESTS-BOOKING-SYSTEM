@@ -1,5 +1,18 @@
-import { BellOff, BellRing, BookOpen, CheckCircle2, Shield, Smartphone } from 'lucide-react';
+import {
+  BellOff,
+  BellRing,
+  BookOpen,
+  Check,
+  CheckCircle2,
+  Moon,
+  Palette,
+  Shield,
+  Smartphone,
+  Sun,
+  Type,
+} from 'lucide-react';
 import type { DevicePermissionState } from '../services/deviceNotifications';
+import { useAppearance } from '../services/preferences';
 import type { User } from '../types';
 import { OrgLogo } from './AssetIcons';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -23,13 +36,15 @@ export function SettingsPage({
   onDisableDeviceAlerts: () => void;
   onTestDeviceAlert: () => Promise<void>;
 }) {
+  const { theme, setTheme, fontId, setFontId, activeFont, fontFeed } = useAppearance();
+
   return (
     <>
       <div className="af-page-header">
         <div>
           <h1 className="af-page-title">Account & Workspace Settings</h1>
           <p className="af-page-subtitle">
-            Review your active operator profile, portal tier, and mobile notification preferences.
+            Customize your Dark/Light display mode, typography font feed, and mobile alert preferences.
           </p>
         </div>
       </div>
@@ -183,6 +198,93 @@ export function SettingsPage({
           </div>
         </article>
       </section>
+
+      <article className="af-card">
+        <div className="af-card-header">
+          <div>
+            <h2 className="af-card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Palette size={18} />
+              <span>Appearance, Theme Mode & Font Feed</span>
+            </h2>
+            <p className="af-card-subtitle">
+              Switch between Dark and Light mode or select a typeface from the hospital font feed.
+            </p>
+          </div>
+
+          <div className="af-theme-pill" role="group" aria-label="Select color mode">
+            <button
+              type="button"
+              className={`af-theme-pill-btn ${theme === 'dark' ? 'active' : ''}`}
+              onClick={() => setTheme('dark')}
+            >
+              <Moon size={15} />
+              <span>Dark mode</span>
+            </button>
+            <button
+              type="button"
+              className={`af-theme-pill-btn ${theme === 'light' ? 'active' : ''}`}
+              onClick={() => setTheme('light')}
+            >
+              <Sun size={15} />
+              <span>Light mode</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="af-card-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div className="af-attention-card" style={{ flexWrap: 'wrap' }}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Type size={16} />
+              <span>Active Font Selection</span>
+            </span>
+            <strong>
+              {activeFont.name} · {theme === 'dark' ? 'Dark Mode' : 'Light Mode'}
+            </strong>
+          </div>
+
+          <div className="af-font-feed-grid" role="radiogroup" aria-label="Font feed selection">
+            {fontFeed.map((font) => {
+              const selected = font.id === fontId;
+              return (
+                <button
+                  key={font.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  className={`af-font-option ${selected ? 'active' : ''}`}
+                  onClick={() => setFontId(font.id)}
+                >
+                  <div className="af-font-option-head">
+                    <span className="af-cell-title" style={{ fontFamily: font.displayStack }}>
+                      {font.name}
+                    </span>
+                    <span className="af-font-category">{font.category}</span>
+                  </div>
+                  <div className="af-cell-sub" style={{ marginTop: 0 }}>
+                    {font.tagline}
+                  </div>
+                  <div className="af-font-sample" style={{ fontFamily: font.sansStack }}>
+                    {font.previewSample}
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      fontSize: '0.75rem',
+                      fontWeight: 600,
+                      color: selected ? 'var(--teal)' : 'var(--ink-muted)',
+                    }}
+                  >
+                    <span>{selected ? 'Active across workspace' : 'Tap to apply font'}</span>
+                    {selected && <Check size={14} />}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </article>
     </>
   );
 }

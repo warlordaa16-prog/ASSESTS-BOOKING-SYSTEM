@@ -7,11 +7,15 @@ import {
   KeyRound,
   Lock,
   Mail,
+  Moon,
   Phone,
   ShieldCheck,
+  Sun,
+  Type,
   User as UserIcon,
 } from 'lucide-react';
 import { api, ApiError } from '../services/mockApi';
+import { useAppearance } from '../services/preferences';
 import type { AuthSession, Department, PortalType } from '../types';
 import { OrgLogo } from './AssetIcons';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -23,6 +27,7 @@ interface AuthScreenProps {
 type AuthTab = 'login' | 'register' | 'otp';
 
 export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
+  const { theme, setTheme, fontId, setFontId, fontFeed } = useAppearance();
   const [portal, setPortal] = useState<PortalType>('user');
   const [tab, setTab] = useState<AuthTab>('login');
   const [email, setEmail] = useState('samuel.kigozi@acme.org');
@@ -167,6 +172,43 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
 
   return (
     <div className="af-auth-page">
+      <div className="af-auth-appearance-bar" aria-label="Appearance preferences">
+        <div className="af-theme-pill" role="group" aria-label="Color theme">
+          <button
+            type="button"
+            className={`af-theme-pill-btn ${theme === 'dark' ? 'active' : ''}`}
+            onClick={() => setTheme('dark')}
+          >
+            <Moon size={14} />
+            <span>Dark</span>
+          </button>
+          <button
+            type="button"
+            className={`af-theme-pill-btn ${theme === 'light' ? 'active' : ''}`}
+            onClick={() => setTheme('light')}
+          >
+            <Sun size={14} />
+            <span>Light</span>
+          </button>
+        </div>
+
+        <label className="af-auth-appearance-group" aria-label="Choose font">
+          <Type size={15} />
+          <select
+            className="af-font-compact-select"
+            value={fontId}
+            onChange={(e) => setFontId(e.target.value)}
+            aria-label="Font feed selector"
+          >
+            {fontFeed.map((font) => (
+              <option key={font.id} value={font.id}>
+                {font.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
       <div className="af-auth-hero-head">
         <div className="af-auth-kicker">Uganda Martyrs</div>
         <h1 className="af-auth-headline">
