@@ -58,33 +58,6 @@ export const FONT_FEED: FontFeedOption[] = [
     displayStack: "'Raleway', sans-serif",
     previewSample: '09:00 – 17:00 · Theatre Infusion Pump',
   },
-  {
-    id: 'bebas-neue',
-    name: 'Bebas Neue',
-    category: 'Condensed Display · OTF',
-    tagline: 'Tall, condensed all-caps display font for posters.',
-    sansStack: "'Bebas Neue', 'Open Sans', sans-serif",
-    displayStack: "'Bebas Neue', sans-serif",
-    previewSample: 'LUBAGA HOSPITAL · CRITICAL EQUIPMENT DISPATCH',
-  },
-  {
-    id: 'great-vibes',
-    name: 'Great Vibes',
-    category: 'Calligraphy Script · OTF',
-    tagline: 'Flowing calligraphy script for invites and accents.',
-    sansStack: "'Great Vibes', 'Open Sans', cursive",
-    displayStack: "'Great Vibes', cursive",
-    previewSample: 'Uganda Martyrs Lubaga Hospital Operations',
-  },
-  {
-    id: 'alex-brush',
-    name: 'Alex Brush',
-    category: 'Brush Script · OTF',
-    tagline: 'Legible, classic brush script.',
-    sansStack: "'Alex Brush', 'Open Sans', cursive",
-    displayStack: "'Alex Brush', cursive",
-    previewSample: 'Care, Stewardship & Clinical Excellence',
-  },
 ];
 
 const THEME_STORAGE_KEY = 'lubaga_theme_v1';
