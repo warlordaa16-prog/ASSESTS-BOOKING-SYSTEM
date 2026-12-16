@@ -6,12 +6,12 @@ import {
   Eye,
   EyeOff,
   Info,
-  KeyRound,
   Layers,
   Lock,
   Mail,
   Moon,
   Phone,
+  RefreshCw,
   ShieldCheck,
   Sun,
   Type,
@@ -45,11 +45,11 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const [otpEmail, setOtpEmail] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [otpPassword, setOtpPassword] = useState('');
-  const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -218,14 +218,36 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
         password,
       });
       setOtpEmail(res.email);
-      setDevOtpHint(res.devOtp ?? null);
-      setOtpCode(res.devOtp ?? '');
+      setOtpCode('');
       setOtpPassword('');
+      setSuccessMsg(res.message);
       setTab('otp');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Registration failed.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    const targetEmail = (otpEmail || email).trim();
+    if (!targetEmail || !targetEmail.includes('@')) {
+      setError('Enter your registered work email address first.');
+      return;
+    }
+    setError(null);
+    setErrorCode(null);
+    setSuccessMsg(null);
+    setResending(true);
+    try {
+      const res = await api.auth.resendVerification(targetEmail);
+      setOtpEmail(res.email);
+      setOtpCode('');
+      setSuccessMsg(res.message);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to resend verification code.');
+    } finally {
+      setResending(false);
     }
   };
 
@@ -241,7 +263,6 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       setTab('login');
       setEmail(activatedEmail);
       setPassword('');
-      setDevOtpHint(null);
       setOtpCode('');
       setOtpPassword('');
       setSuccessMsg(res.message);
@@ -887,16 +908,6 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
 
         {tab === 'otp' && (
           <form className="af-auth-form" onSubmit={handleActivate}>
-            {devOtpHint && (
-              <div className="af-alert af-alert-info">
-                <KeyRound size={16} style={{ flexShrink: 0, marginTop: 2 }} />
-                <span>
-                  Verification code (preview mode):{' '}
-                  <strong className="tabular-nums">{devOtpHint}</strong>
-                </span>
-              </div>
-            )}
-
             <div className="af-field">
               <label className="af-label" htmlFor="otp-email">
                 Work email
@@ -919,17 +930,18 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
 
             <div className="af-field">
               <label className="af-label" htmlFor="otp-code">
-                6-digit email verification code
+                6-digit verification code from your email
               </label>
               <input
                 id="otp-code"
                 type="text"
                 inputMode="numeric"
+                autoComplete="one-time-code"
                 maxLength={6}
                 className="af-input af-otp-input tabular-nums"
                 value={otpCode}
                 onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                placeholder="123456"
+                placeholder="••••••"
                 required
               />
             </div>
@@ -970,23 +982,38 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                 className={`af-submit-pill ${
                   otpCode.length === 6 && otpEmail.includes('@') ? 'ready' : ''
                 }`}
-                disabled={loading}
+                disabled={loading || resending}
               >
                 {loading ? 'Verifying...' : 'Verify email & continue'}
               </button>
             </div>
 
-            <button
-              type="button"
-              className="af-btn af-btn-ghost"
-              onClick={() => {
-                setTab('login');
-                setError(null);
-                setErrorCode(null);
-              }}
-            >
-              Back to sign in
-            </button>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="af-btn af-btn-secondary"
+                style={{ flex: 1 }}
+                disabled={loading || resending}
+                onClick={handleResendVerification}
+              >
+                <RefreshCw size={14} />
+                <span>{resending ? 'Sending code...' : 'Resend verification code'}</span>
+              </button>
+
+              <button
+                type="button"
+                className="af-btn af-btn-ghost"
+                style={{ flex: 1 }}
+                disabled={loading || resending}
+                onClick={() => {
+                  setTab('login');
+                  setError(null);
+                  setErrorCode(null);
+                }}
+              >
+                Back to sign in
+              </button>
+            </div>
           </form>
         )}
       </div>

@@ -369,46 +369,54 @@ function escapeHtmlText(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
+export type EmailDeliveryChannel = 'smtp' | 'resend' | 'unconfigured';
+
+function isEmailTransportConfigured(): boolean {
+  const hasSmtp = Boolean(
+    process.env.SMTP_HOST?.trim() &&
+      process.env.SMTP_USER?.trim() &&
+      process.env.SMTP_PASS?.trim(),
+  );
+  const hasResend = Boolean(process.env.RESEND_API_KEY?.trim());
+  return hasSmtp || hasResend;
+}
+
 async function sendVerificationEmail(params: {
   to: string;
   name: string;
   otp: string;
   kind: 'invite' | 'register';
-}): Promise<{ sentVia: 'smtp' | 'preview'; devOtp?: string }> {
+}): Promise<{ sentVia: EmailDeliveryChannel }> {
   const smtpHost = process.env.SMTP_HOST?.trim();
   const smtpPort = Number(process.env.SMTP_PORT || 587);
+  const smtpSecureEnv = process.env.SMTP_SECURE?.trim().toLowerCase();
+  const smtpSecure =
+    smtpSecureEnv === 'true' ? true : smtpSecureEnv === 'false' ? false : smtpPort === 465;
   const smtpUser = process.env.SMTP_USER?.trim();
   const smtpPass = process.env.SMTP_PASS?.trim();
-  const smtpFrom = process.env.SMTP_FROM?.trim() || smtpUser || 'no-reply@lubagahospital.org';
+  const smtpFrom =
+    process.env.SMTP_FROM?.trim() ||
+    smtpUser ||
+    'Uganda Martyrs Lubaga Hospital <no-reply@lubagahospital.org>';
+  const resendApiKey = process.env.RESEND_API_KEY?.trim();
 
-  if (smtpHost && smtpUser && smtpPass) {
-    const transporter = nodemailer.createTransport({
-      host: smtpHost,
-      port: smtpPort,
-      secure: smtpPort === 465,
-      auth: {
-        user: smtpUser,
-        pass: smtpPass,
-      },
-    });
+  const subject =
+    params.kind === 'invite'
+      ? 'Uganda Martyrs Lubaga Hospital — Verify your invited account'
+      : 'Uganda Martyrs Lubaga Hospital — Verify your email address';
 
-    const subject =
-      params.kind === 'invite'
-        ? 'Uganda Martyrs Lubaga Hospital — Verify your invited account'
-        : 'Uganda Martyrs Lubaga Hospital — Verify your email address';
+  const intro =
+    params.kind === 'invite'
+      ? `Hello ${params.name}, you have been invited to the Uganda Martyrs Lubaga Hospital Operations Portal.`
+      : `Hello ${params.name}, thank you for creating an account on the Uganda Martyrs Lubaga Hospital Operations Portal.`;
 
-    const intro =
-      params.kind === 'invite'
-        ? `Hello ${params.name}, you have been invited to the Uganda Martyrs Lubaga Hospital Operations Portal.`
-        : `Hello ${params.name}, thank you for creating an account on the Uganda Martyrs Lubaga Hospital Operations Portal.`;
+  const nextStep =
+    params.kind === 'invite'
+      ? 'Open the User Portal and click "Enter verification code" to verify your email and activate your account.'
+      : 'Enter this 6-digit code in the verification portal to verify your email address. An administrator will then approve your registration before sign-in.';
 
-    const nextStep =
-      params.kind === 'invite'
-        ? 'Open the User Portal and click "Verify email code" to verify your email and activate your account.'
-        : 'Enter this 6-digit code to verify your email address. An administrator will then approve your registration before sign-in.';
-
-    const text = `${intro}\n\nYour 6-digit verification code is: ${params.otp}\n\n${nextStep}\n`;
-    const html = `
+  const text = `${intro}\n\nYour 6-digit verification code is: ${params.otp}\n\nThis code expires in 30 minutes.\n${nextStep}\n`;
+  const html = `
       <div style="font-family: Arial, sans-serif; color: #0f172a; line-height: 1.5; max-width: 520px;">
         <h2 style="margin-bottom: 8px;">Uganda Martyrs Lubaga Hospital</h2>
         <p>${escapeHtmlText(intro)}</p>
@@ -420,24 +428,56 @@ async function sendVerificationEmail(params: {
       </div>
     `;
 
-    try {
-      await transporter.sendMail({
-        from: smtpFrom,
-        to: params.to,
+  if (smtpHost && smtpUser && smtpPass) {
+    const transporter = nodemailer.createTransport({
+      host: smtpHost,
+      port: smtpPort,
+      secure: smtpSecure,
+      auth: {
+        user: smtpUser,
+        pass: smtpPass,
+      },
+    });
+
+    await transporter.sendMail({
+      from: smtpFrom,
+      to: params.to,
+      subject,
+      text,
+      html,
+    });
+    return { sentVia: 'smtp' };
+  }
+
+  if (resendApiKey) {
+    const resendFrom =
+      process.env.SMTP_FROM?.trim() || 'Uganda Martyrs Lubaga Hospital <onboarding@resend.dev>';
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${resendApiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: resendFrom,
+        to: [params.to],
         subject,
         text,
         html,
-      });
-      return { sentVia: 'smtp' };
-    } catch (err) {
-      console.warn('SMTP email dispatch failed, falling back to preview mode:', err);
+      }),
+    });
+
+    if (!response.ok) {
+      const errBody = await response.text().catch(() => '');
+      throw new Error(`Resend API returned ${response.status}: ${errBody}`);
     }
+    return { sentVia: 'resend' };
   }
 
-  return {
-    sentVia: 'preview',
-    devOtp: params.otp,
-  };
+  console.warn(
+    `[Email] Outbound email transport is not configured (set SMTP_HOST/SMTP_USER/SMTP_PASS or RESEND_API_KEY). Could not email verification code for ${params.to}.`,
+  );
+  return { sentVia: 'unconfigured' };
 }
 
 function isValidTimeStr(value: string): boolean {
@@ -676,10 +716,23 @@ export function createApp(options?: { dataDir?: string }): express.Express {
     ].filter(Boolean),
   );
 
-  app.use(
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+      .split(',')[0]
+      .trim();
+    const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http')
+      .split(',')[0]
+      .trim();
+    const requestHostOrigins = new Set<string>();
+    if (rawHost) {
+      requestHostOrigins.add(`https://${rawHost}`);
+      requestHostOrigins.add(`http://${rawHost}`);
+      requestHostOrigins.add(`${rawProto}://${rawHost}`);
+    }
+
     cors({
       origin: (origin, callback) => {
-        if (!origin || allowedOrigins.has(origin)) {
+        if (!origin || allowedOrigins.has(origin) || requestHostOrigins.has(origin)) {
           callback(null, true);
           return;
         }
@@ -687,8 +740,8 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       },
       methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization'],
-    }),
-  );
+    })(req, res, next);
+  });
 
   app.use(express.json({ limit: '1mb' }));
 
@@ -826,6 +879,7 @@ export function createApp(options?: { dataDir?: string }): express.Express {
     res.json({
       hasAdmin: store.users.some((u) => u.role === 'admin' && u.status === 'Active'),
       hasUsers: store.users.length > 0,
+      emailConfigured: isEmailTransportConfigured(),
     });
   });
 
@@ -1035,23 +1089,104 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       details: `Registered account for ${cleanEmail} (${matchedDept.serviceElement} · ${matchedDept.name}), awaiting email verification and admin approval.`,
     });
 
-    repo.save(store);
+    let mailResult: { sentVia: EmailDeliveryChannel };
+    try {
+      mailResult = await sendVerificationEmail({
+        to: cleanEmail,
+        name: cleanName,
+        otp: otpCode,
+        kind: 'register',
+      });
+    } catch (err) {
+      console.error('Failed to send registration verification email:', err);
+      res.status(502).json({
+        error:
+          'Unable to send the verification code email right now. Verify SMTP/Resend configuration or try again later.',
+      });
+      return;
+    }
 
-    const mailResult = await sendVerificationEmail({
-      to: cleanEmail,
-      name: cleanName,
-      otp: otpCode,
-      kind: 'register',
-    });
+    repo.save(store);
 
     res.status(201).json({
       message:
-        mailResult.sentVia === 'smtp'
-          ? `Verification code emailed to ${cleanEmail}. Verify your email, then wait for administrator approval.`
-          : 'Verification code generated. Verify your email, then an administrator will approve your account.',
+        mailResult.sentVia === 'unconfigured'
+          ? `Account created for ${cleanEmail}. Outbound email transport is not yet configured on the server; ask your administrator to configure SMTP or Resend, then click "Resend verification code".`
+          : `A 6-digit verification code has been sent to ${cleanEmail}. Check your email inbox (including spam) and enter it below.`,
       email: cleanEmail,
       emailSentVia: mailResult.sentVia,
-      ...(mailResult.devOtp ? { devOtp: mailResult.devOtp } : {}),
+    });
+  });
+
+  app.post('/api/auth/resend-verification', async (req: Request, res: Response) => {
+    const { email } = req.body as Partial<{ email: string }>;
+    const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      res.status(400).json({ error: 'Enter a valid registered work email address.' });
+      return;
+    }
+
+    const store = repo.load();
+    const user = store.users.find((u) => u.email.toLowerCase() === cleanEmail);
+    if (!user) {
+      res.status(404).json({ error: 'No pending registration found for this email address.' });
+      return;
+    }
+    if (user.emailVerified !== false) {
+      res.status(400).json({ error: 'This email address is already verified. Sign in below.' });
+      return;
+    }
+    if (user.status === 'Inactive' || user.approvalStatus === 'Rejected') {
+      res.status(403).json({ error: 'This account is inactive or was rejected by an administrator.' });
+      return;
+    }
+
+    const otpCode = String(crypto.randomInt(100000, 1000000));
+    const nowIso = new Date().toISOString();
+    store.otps = store.otps.filter((o) => o.email !== cleanEmail);
+    store.otps.push({
+      email: cleanEmail,
+      otpHash: sha256(otpCode),
+      expiresAt: new Date(Date.now() + OTP_TTL_MS).toISOString(),
+      createdAt: nowIso,
+    });
+
+    appendAudit(store, {
+      action: 'user.verification_resent',
+      actorId: user.id,
+      actorName: user.name,
+      actorEmail: user.email,
+      targetType: 'user',
+      targetId: user.id,
+      details: `Requested a new email verification code for ${cleanEmail}.`,
+    });
+
+    let mailResult: { sentVia: EmailDeliveryChannel };
+    try {
+      mailResult = await sendVerificationEmail({
+        to: cleanEmail,
+        name: user.name,
+        otp: otpCode,
+        kind: user.registrationSource === 'invited' ? 'invite' : 'register',
+      });
+    } catch (err) {
+      console.error('Failed to resend registration verification email:', err);
+      res.status(502).json({
+        error:
+          'Unable to resend verification email right now. Verify SMTP/Resend configuration or try again later.',
+      });
+      return;
+    }
+
+    repo.save(store);
+
+    res.json({
+      message:
+        mailResult.sentVia === 'unconfigured'
+          ? `New verification code prepared for ${cleanEmail}, but outbound email delivery is not configured yet on the server.`
+          : `A new 6-digit verification code has been sent to ${cleanEmail}. Check your email inbox.`,
+      email: cleanEmail,
+      emailSentVia: mailResult.sentVia,
     });
   });
 
@@ -1364,23 +1499,31 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       details: `Invited ${created.name} (${created.email}) as ${created.role} in ${matchedDept.serviceElement} · ${matchedDept.name}; verification email sent.`,
     });
 
-    repo.save(store);
+    let mailResult: { sentVia: EmailDeliveryChannel };
+    try {
+      mailResult = await sendVerificationEmail({
+        to: cleanEmail,
+        name: cleanName,
+        otp: otpCode,
+        kind: 'invite',
+      });
+    } catch (err) {
+      console.error('Failed to send invitation verification email:', err);
+      res.status(502).json({
+        error: 'Unable to send the invitation verification email. Verify SMTP/Resend settings and retry.',
+      });
+      return;
+    }
 
-    const mailResult = await sendVerificationEmail({
-      to: cleanEmail,
-      name: cleanName,
-      otp: otpCode,
-      kind: 'invite',
-    });
+    repo.save(store);
 
     res.status(201).json({
       user: sanitizeUser(created),
       message:
-        mailResult.sentVia === 'smtp'
-          ? `Invitation & verification email sent to ${cleanEmail}.`
-          : `Invited ${cleanName}. Share verification code ${otpCode} so they can verify their email before signing in.`,
+        mailResult.sentVia === 'unconfigured'
+          ? `Invited ${cleanName}, but outbound email transport is not configured yet on the server (set SMTP or Resend credentials).`
+          : `Invitation & 6-digit verification email sent to ${cleanEmail}.`,
       emailSentVia: mailResult.sentVia,
-      ...(mailResult.devOtp ? { devOtp: mailResult.devOtp } : {}),
     });
   });
 
@@ -1424,23 +1567,31 @@ export function createApp(options?: { dataDir?: string }): express.Express {
         targetId: target.id,
         details: `Resent email verification code to ${target.email}.`,
       });
-      repo.save(store);
+      let mailResult: { sentVia: EmailDeliveryChannel };
+      try {
+        mailResult = await sendVerificationEmail({
+          to: target.email,
+          name: target.name,
+          otp: otpCode,
+          kind: target.registrationSource === 'invited' ? 'invite' : 'register',
+        });
+      } catch (err) {
+        console.error('Failed to resend verification email:', err);
+        res.status(502).json({
+          error: 'Unable to send verification email. Verify SMTP/Resend settings and retry.',
+        });
+        return;
+      }
 
-      const mailResult = await sendVerificationEmail({
-        to: target.email,
-        name: target.name,
-        otp: otpCode,
-        kind: target.registrationSource === 'invited' ? 'invite' : 'register',
-      });
+      repo.save(store);
 
       res.json({
         user: sanitizeUser(target),
         message:
-          mailResult.sentVia === 'smtp'
-            ? `Verification email resent to ${target.email}.`
-            : `New verification code ${otpCode} generated for ${target.email}.`,
+          mailResult.sentVia === 'unconfigured'
+            ? `Outbound email transport is not configured yet on the server (set SMTP or Resend credentials) to email ${target.email}.`
+            : `Verification email resent to ${target.email}.`,
         emailSentVia: mailResult.sentVia,
-        ...(mailResult.devOtp ? { devOtp: mailResult.devOtp } : {}),
       });
     },
   );
@@ -2360,9 +2511,9 @@ export function createApp(options?: { dataDir?: string }): express.Express {
   });
 
   // -------------------------------------------------------------------------
-  // 404 Handler (safe Express 4/5 pattern, no '*' wildcard)
+  // 404 Handler scoped to /api so frontend/Vite routes pass through
   // -------------------------------------------------------------------------
-  app.use((_req: Request, res: Response) => {
+  app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'API route not found.' });
   });
 

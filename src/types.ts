@@ -162,9 +162,12 @@ export interface AuthSession {
   portal: PortalType;
 }
 
+export type EmailDeliveryChannel = 'smtp' | 'resend' | 'unconfigured';
+
 export interface BootstrapStatus {
   hasAdmin: boolean;
   hasUsers: boolean;
+  emailConfigured?: boolean;
 }
 
 export interface SetupAdminPayload {
@@ -188,8 +191,7 @@ export interface RegisterPayload {
 export interface RegisterResponse {
   message: string;
   email: string;
-  emailSentVia?: 'smtp' | 'preview';
-  devOtp?: string;
+  emailSentVia?: EmailDeliveryChannel;
 }
 
 export interface ActivateResponse {
@@ -236,8 +238,7 @@ export interface InviteUserPayload {
 export interface InviteUserResponse {
   user: User;
   message: string;
-  emailSentVia: 'smtp' | 'preview';
-  devOtp?: string;
+  emailSentVia: EmailDeliveryChannel;
 }
 
 export interface UpdateUserPayload {

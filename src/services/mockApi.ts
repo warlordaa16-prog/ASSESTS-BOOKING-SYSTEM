@@ -419,10 +419,6 @@ async function requestWithFallback<T>(
   init: RequestInit | undefined,
   localFallback: () => T,
 ): Promise<T> {
-  if (!API_BASE) {
-    return localFallback();
-  }
-
   try {
     const headers = new Headers(init?.headers);
     if (!headers.has('Content-Type') && init?.body) {
@@ -437,16 +433,15 @@ async function requestWithFallback<T>(
       headers,
     });
 
-    if (!res.ok) {
-      const errData = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
-      throw new ApiError(errData.error || `Request failed (${res.status})`, res.status, errData.code);
-    }
-
     const contentType = res.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
       throw new Error('Unexpected non-JSON API response');
     }
-    const data = (await res.json()) as { error?: string } & T;
+
+    const data = (await res.json()) as { error?: string; code?: string } & T;
+    if (!res.ok) {
+      throw new ApiError(data?.error || `Request failed (${res.status})`, res.status, data?.code);
+    }
     if (!data || typeof data !== 'object') {
       throw new Error('Invalid JSON response payload');
     }
@@ -463,7 +458,7 @@ async function requestWithFallback<T>(
 export const api = {
   getMode(): 'api' | 'local' {
     if (memorySession) return memorySession.mode;
-    return API_BASE ? 'api' : 'local';
+    return 'api';
   },
 
   auth: {
@@ -482,19 +477,20 @@ export const api = {
         throw new ApiError('Enter a valid phone number (at least 7 digits).', 400);
       }
 
-      if (API_BASE) {
-        try {
-          const res = await fetch(`${API_BASE}/api/auth/login`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              email: cleanEmail,
-              password,
-              portal,
-              ...(cleanPhone ? { phone: cleanPhone } : {}),
-            }),
-          });
-          const data = (await res.json().catch(() => ({}))) as {
+      try {
+        const res = await fetch(`${API_BASE}/api/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: cleanEmail,
+            password,
+            portal,
+            ...(cleanPhone ? { phone: cleanPhone } : {}),
+          }),
+        });
+        const contentType = res.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          const data = (await res.json()) as {
             error?: string;
             code?: string;
             token?: string;
@@ -515,9 +511,9 @@ export const api = {
             };
             return memorySession;
           }
-        } catch (err) {
-          if (err instanceof ApiError) throw err;
         }
+      } catch (err) {
+        if (err instanceof ApiError) throw err;
       }
 
       const store = loadLocalStore();
@@ -596,6 +592,7 @@ export const api = {
           return {
             hasAdmin: store.users.some((u) => u.role === 'admin' && u.status === 'Active'),
             hasUsers: store.users.length > 0,
+            emailConfigured: false,
           };
         },
       );
@@ -603,12 +600,14 @@ export const api = {
         return {
           hasAdmin: data.hasAdmin,
           hasUsers: Boolean(data.hasUsers),
+          emailConfigured: Boolean(data.emailConfigured),
         };
       }
       const store = loadLocalStore();
       return {
         hasAdmin: store.users.some((u) => u.role === 'admin' && u.status === 'Active'),
         hasUsers: store.users.length > 0,
+        emailConfigured: false,
       };
     },
 
@@ -631,21 +630,22 @@ export const api = {
         throw new ApiError('Enter a valid phone number (at least 7 digits).', 400);
       }
 
-      if (API_BASE) {
-        try {
-          const res = await fetch(`${API_BASE}/api/auth/setup-admin`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              name: cleanName,
-              serviceElement: cleanServiceElement,
-              department: cleanDept,
-              ...(cleanPhone ? { phone: cleanPhone } : {}),
-              email: cleanEmail,
-              password: cleanPass,
-            }),
-          });
-          const data = (await res.json().catch(() => ({}))) as {
+      try {
+        const res = await fetch(`${API_BASE}/api/auth/setup-admin`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: cleanName,
+            serviceElement: cleanServiceElement,
+            department: cleanDept,
+            ...(cleanPhone ? { phone: cleanPhone } : {}),
+            email: cleanEmail,
+            password: cleanPass,
+          }),
+        });
+        const contentType = res.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          const data = (await res.json()) as {
             error?: string;
             token?: string;
             expiresAt?: string;
@@ -665,9 +665,9 @@ export const api = {
             };
             return memorySession;
           }
-        } catch (err) {
-          if (err instanceof ApiError) throw err;
         }
+      } catch (err) {
+        if (err instanceof ApiError) throw err;
       }
 
       const store = loadLocalStore();
@@ -851,10 +851,61 @@ export const api = {
 
           return {
             message:
-              'Verification code generated. Verify your email, then an administrator will approve your account.',
+              `Account created for ${cleanEmail}. Outbound email transport is not configured yet in local preview mode; ask your administrator to configure SMTP or Resend.`,
             email: cleanEmail,
-            emailSentVia: 'preview',
-            devOtp: otpCode,
+            emailSentVia: 'unconfigured',
+          };
+        },
+      );
+    },
+
+    async resendVerification(email: string): Promise<RegisterResponse> {
+      const cleanEmail = email.trim().toLowerCase();
+      if (!cleanEmail || !cleanEmail.includes('@')) {
+        throw new ApiError('Enter a valid registered work email address.', 400);
+      }
+
+      return requestWithFallback<RegisterResponse>(
+        '/api/auth/resend-verification',
+        {
+          method: 'POST',
+          body: JSON.stringify({ email: cleanEmail }),
+        },
+        () => {
+          const store = loadLocalStore();
+          const user = store.users.find((u) => u.email.toLowerCase() === cleanEmail);
+          if (!user) {
+            throw new ApiError('No pending registration found for this email address.', 404);
+          }
+          if (user.emailVerified !== false) {
+            throw new ApiError('This email address is already verified. Sign in below.', 400);
+          }
+          if (user.status === 'Inactive' || user.approvalStatus === 'Rejected') {
+            throw new ApiError('This account is inactive or was rejected by an administrator.', 403);
+          }
+          const otpCode = generateOtpCode();
+          store.otps = store.otps.filter((o) => o.email !== cleanEmail);
+          store.otps.push({
+            email: cleanEmail,
+            otp: otpCode,
+            expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+          });
+          store.auditEvents.unshift({
+            id: `aud-${Date.now().toString(36)}`,
+            action: 'user.verification_resent',
+            actorId: user.id,
+            actorName: user.name,
+            actorEmail: user.email,
+            targetType: 'user',
+            targetId: user.id,
+            details: `Requested a new email verification code for ${cleanEmail}.`,
+            createdAt: new Date().toISOString(),
+          });
+          saveLocalStore(store);
+          return {
+            message: `New verification code prepared for ${cleanEmail}, but outbound email transport is not configured yet on this server.`,
+            email: cleanEmail,
+            emailSentVia: 'unconfigured',
           };
         },
       );
@@ -969,7 +1020,7 @@ export const api = {
     },
 
     async logout(): Promise<void> {
-      if (API_BASE && memorySession?.mode === 'api') {
+      if (memorySession?.mode === 'api') {
         try {
           await fetch(`${API_BASE}/api/auth/logout`, {
             method: 'POST',
@@ -1087,9 +1138,8 @@ export const api = {
           saveLocalStore(store);
           return {
             user: stripPassword(created),
-            message: `Invited ${cleanName}. Share verification code ${otpCode} so they can verify their email before signing in.`,
-            emailSentVia: 'preview',
-            devOtp: otpCode,
+            message: `Invited ${cleanName}, but outbound email transport is not configured yet on the server (set SMTP or Resend credentials).`,
+            emailSentVia: 'unconfigured',
           };
         },
       );
@@ -1133,9 +1183,8 @@ export const api = {
           saveLocalStore(store);
           return {
             user: stripPassword(target),
-            message: `New verification code ${otpCode} generated for ${target.email}.`,
-            emailSentVia: 'preview',
-            devOtp: otpCode,
+            message: `Outbound email transport is not configured yet on the server (set SMTP or Resend credentials) to email ${target.email}.`,
+            emailSentVia: 'unconfigured',
           };
         },
       );

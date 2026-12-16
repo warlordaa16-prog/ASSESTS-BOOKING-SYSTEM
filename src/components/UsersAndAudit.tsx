@@ -4,7 +4,6 @@ import {
   Check,
   CheckCircle2,
   Download,
-  KeyRound,
   Mail,
   MoreVertical,
   Pencil,
@@ -410,16 +409,8 @@ export function UsersPage({
       {verificationNotice && (
         <div className="af-alert af-alert-info" role="status" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
-            <KeyRound size={17} style={{ flexShrink: 0, marginTop: 2 }} />
-            <div>
-              <div style={{ fontWeight: 600 }}>{verificationNotice.message}</div>
-              {verificationNotice.devOtp && (
-                <div style={{ fontSize: '0.82rem', marginTop: 2 }}>
-                  Email verification code for <strong>{verificationNotice.user.email}</strong>:{' '}
-                  <strong className="tabular-nums">{verificationNotice.devOtp}</strong>
-                </div>
-              )}
-            </div>
+            <Mail size={17} style={{ flexShrink: 0, marginTop: 2 }} />
+            <div style={{ fontWeight: 600 }}>{verificationNotice.message}</div>
           </div>
           <button
             type="button"

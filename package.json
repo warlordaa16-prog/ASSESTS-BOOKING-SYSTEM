@@ -4,9 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --port=3000 --host=0.0.0.0",
-    "server": "tsx server/index.ts",
-    "start": "node dist-server/index.js",
+    "dev": "tsx server.ts",
+    "server": "tsx server.ts",
+    "start": "node server.ts",
     "build": "tsc -b && tsc -p tsconfig.server.json && vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist dist-server",
