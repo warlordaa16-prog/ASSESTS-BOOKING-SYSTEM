@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
 import { api } from '../services/mockApi';
 import type { Booking, ReportSummary } from '../types';
+import { downloadCsvFile, getLocalIsoDate } from './AssetIcons';
 
 interface ReportsProps {
   bookings: Booking[];
@@ -30,22 +31,31 @@ export function Reports({ bookings }: ReportsProps) {
 
   const handleExportReport = () => {
     if (!summary) return;
-    const payload = {
-      generatedAt: new Date().toISOString(),
-      workspace: 'Uganda Martyrs Lubaga Hospital',
-      ...summary,
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: 'application/json;charset=utf-8;',
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `assetflow-operational-report-${period}.json`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
+    const todayIso = getLocalIsoDate();
+    const rows: Array<Array<string | number>> = [
+      ['Uganda Martyrs Lubaga Hospital — Operational Insights Report'],
+      ['Generated At', new Date().toISOString()],
+      ['Period', summary.period === '8w' ? 'Last 8 weeks' : 'All time'],
+      [],
+      ['SUMMARY METRICS', 'VALUE'],
+      ['Bookings This Month', summary.bookingsThisMonth],
+      ['Total Bookings in Window', summary.totalBookings],
+      ['Average Turnaround Time (Hours)', summary.averageTatHours],
+      ['Approval Rate (%)', summary.approvalRate],
+      ['Decisions Under 24h', summary.under24hCount],
+      ['Decisions Over 24h', summary.over24hCount],
+      ['On-Time Return Rate (%)', summary.onTimeReturnRate],
+      [],
+      ['WEEKLY BOOKING TREND', 'Total Requests', 'Returned On Time'],
+      ...summary.weeklyTrend.map((w) => [w.weekLabel, w.count, w.returnedOnTime]),
+      [],
+      ['DEPARTMENT BREAKDOWN', 'Bookings'],
+      ...summary.byDepartment.map((d) => [d.department, d.count]),
+      [],
+      ['CATEGORY BREAKDOWN', 'Bookings'],
+      ...summary.byCategory.map((c) => [c.category, c.count]),
+    ];
+    downloadCsvFile(`lubaga-hospital-operational-report-${period}-${todayIso}.csv`, rows);
   };
 
   const maxBar = Math.max(1, ...(summary?.weeklyTrend.map((w) => w.count) || [1]));
@@ -87,7 +97,7 @@ export function Reports({ bookings }: ReportsProps) {
             disabled={!summary}
           >
             <Download size={16} />
-            <span>Export report</span>
+            <span>Export CSV</span>
           </button>
         </div>
       </div>

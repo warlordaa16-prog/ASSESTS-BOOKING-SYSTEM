@@ -4,8 +4,10 @@ import type { Booking, BookingStatus, PortalType, User } from '../types';
 import {
   analyzeBookingTiming,
   bookingBadgeClass,
+  downloadCsvFile,
   formatBookingDuration,
   formatBookingWindow,
+  getAdminRequestFlag,
   getLocalIsoDate,
   getLocalIsoMonth,
   isBookingOverdue,
@@ -20,12 +22,6 @@ interface BookingsProps {
   filterVersion?: number;
   onOpenNewBooking: () => void;
   onUpdateStatus: (id: string, status: BookingStatus, remarks?: string) => Promise<boolean>;
-}
-
-function escapeCsvCell(value: string): string {
-  const formulaSafe = /^[=@\t\r]/.test(value) ? `'${value}` : value;
-  const safe = formulaSafe.replace(/"/g, '""');
-  return `"${safe}"`;
 }
 
 export function Bookings({
@@ -150,39 +146,35 @@ export function Bookings({
       'Purpose',
       'Return Remarks',
     ];
-    const rows = filtered.map((b) =>
-      [
-        b.id,
-        b.assetName,
-        b.assetTag,
-        b.requesterName,
-        b.requesterPhone || '',
-        b.requesterEmail,
-        b.department,
-        b.start,
-        b.startTime || '08:00',
-        b.end,
-        b.endTime || '17:00',
-        b.status,
-        b.purpose,
-        b.returnRemarks || '',
-      ]
-        .map(escapeCsvCell)
-        .join(','),
-    );
-    const csvContent = [headers.map(escapeCsvCell).join(','), ...rows].join('\r\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `lubaga-hospital-bookings-${todayIso}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
+    const rows = filtered.map((b) => [
+      b.id,
+      b.assetName,
+      b.assetTag,
+      b.requesterName,
+      b.requesterPhone || '',
+      b.requesterEmail,
+      b.department,
+      b.start,
+      b.startTime || '08:00',
+      b.end,
+      b.endTime || '17:00',
+      b.status,
+      b.purpose,
+      b.returnRemarks || '',
+    ]);
+    downloadCsvFile(`lubaga-hospital-bookings-${todayIso}.csv`, [headers, ...rows]);
   };
 
   const isAdmin = currentUser.role === 'admin' && portal === 'admin';
+  const adminReservedCount = isAdmin
+    ? portalBookings.filter((b) => getAdminRequestFlag(b)?.tone === 'orange').length
+    : 0;
+  const adminLongWaitCount = isAdmin
+    ? portalBookings.filter((b) => getAdminRequestFlag(b)?.tone === 'red').length
+    : 0;
+  const adminInUseCount = isAdmin
+    ? portalBookings.filter((b) => getAdminRequestFlag(b)?.tone === 'green').length
+    : 0;
 
   return (
     <>
@@ -192,7 +184,7 @@ export function Bookings({
           <p className="af-page-subtitle">
             {isUserPortal
               ? 'Track your equipment requisitions, scheduled time slots, pickups, and return remarks.'
-              : 'Review time-slot schedules, approve or reject requests, issue gear, and record return inspection remarks.'}
+              : 'Review time-slot schedules, monitor blinking priority flags, approve requests, issue gear, and record return remarks.'}
           </p>
         </div>
 
@@ -212,6 +204,28 @@ export function Bookings({
           </button>
         </div>
       </div>
+
+      {isAdmin && (
+        <div className="af-admin-flag-legend" aria-label="Admin request status flags">
+          <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--ink-secondary)' }}>
+            Admin queue flags
+          </span>
+          <div className="af-admin-flag-legend-items">
+            <span className="af-admin-flag af-admin-flag-red">
+              <span className="af-admin-flag-dot" />
+              <span>Waited long ({adminLongWaitCount})</span>
+            </span>
+            <span className="af-admin-flag af-admin-flag-orange">
+              <span className="af-admin-flag-dot" />
+              <span>Reserved ({adminReservedCount})</span>
+            </span>
+            <span className="af-admin-flag af-admin-flag-green">
+              <span className="af-admin-flag-dot" />
+              <span>In use ({adminInUseCount})</span>
+            </span>
+          </div>
+        </div>
+      )}
 
       <section className="af-card">
         <div className="af-toolbar">
@@ -287,6 +301,7 @@ export function Bookings({
                   const canReturn = isAdmin || booking.requesterId === currentUser.id;
                   const isBusy = busyId === booking.id;
                   const timing = analyzeBookingTiming(booking, bookings);
+                  const adminFlag = isAdmin ? getAdminRequestFlag(booking) : null;
                   const durationLabel = formatBookingDuration(
                     booking.start,
                     booking.startTime,
@@ -344,9 +359,20 @@ export function Bookings({
                         )}
                       </td>
                       <td>
-                        <span className={`af-badge ${bookingBadgeClass(booking.status)}`}>
-                          {booking.status}
-                        </span>
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}>
+                          <span className={`af-badge ${bookingBadgeClass(booking.status)}`}>
+                            {booking.status}
+                          </span>
+                          {adminFlag && (
+                            <span
+                              className={`af-admin-flag af-admin-flag-${adminFlag.tone}`}
+                              title={adminFlag.detail}
+                            >
+                              <span className="af-admin-flag-dot" />
+                              <span>{adminFlag.label}</span>
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td style={{ textAlign: 'right' }}>
                         <div className="af-actions-row" style={{ justifyContent: 'flex-end' }}>
@@ -443,6 +469,7 @@ export function Bookings({
               const canReturn = isAdmin || booking.requesterId === currentUser.id;
               const isBusy = busyId === booking.id;
               const timing = analyzeBookingTiming(booking, bookings);
+              const adminFlag = isAdmin ? getAdminRequestFlag(booking) : null;
 
               return (
                 <article key={booking.id} className="af-mobile-record-card">
@@ -453,9 +480,17 @@ export function Bookings({
                         {booking.id} · {booking.assetTag}
                       </div>
                     </div>
-                    <span className={`af-badge ${bookingBadgeClass(booking.status)}`}>
-                      {booking.status}
-                    </span>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
+                      <span className={`af-badge ${bookingBadgeClass(booking.status)}`}>
+                        {booking.status}
+                      </span>
+                      {adminFlag && (
+                        <span className={`af-admin-flag af-admin-flag-${adminFlag.tone}`}>
+                          <span className="af-admin-flag-dot" />
+                          <span>{adminFlag.label}</span>
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="af-cell-sub" style={{ color: 'var(--ink-secondary)', marginTop: 0 }}>

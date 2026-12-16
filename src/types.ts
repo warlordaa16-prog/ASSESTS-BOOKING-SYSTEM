@@ -86,14 +86,25 @@ export interface AppNotification {
   relatedBookingId?: string;
 }
 
+export interface Department {
+  id: string;
+  name: string;
+  code?: string;
+  createdAt: string;
+}
+
 export type AuditAction =
   | 'user.login'
   | 'user.registered'
   | 'user.activated'
   | 'user.invited'
   | 'user.updated'
+  | 'user.deleted'
+  | 'department.created'
+  | 'department.deleted'
   | 'asset.created'
   | 'asset.updated'
+  | 'asset.deleted'
   | 'booking.created'
   | 'booking.status_changed';
 
@@ -103,7 +114,7 @@ export interface AuditEvent {
   actorId: string;
   actorName: string;
   actorEmail: string;
-  targetType: 'user' | 'asset' | 'booking' | 'session';
+  targetType: 'user' | 'asset' | 'booking' | 'session' | 'department';
   targetId: string;
   details: string;
   createdAt: string;
@@ -181,4 +192,18 @@ export interface InviteUserPayload {
   phone?: string;
   role: UserRole;
   department: string;
+}
+
+export interface UpdateUserPayload {
+  name?: string;
+  email?: string;
+  phone?: string;
+  department?: string;
+  role?: UserRole;
+  status?: UserStatus;
+}
+
+export interface CreateDepartmentPayload {
+  name: string;
+  code?: string;
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   BarChart3,
   Bell,
+  BellRing,
   Boxes,
   CalendarClock,
   Check,
@@ -27,6 +28,16 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { Reports } from './components/Reports';
 import { AuditLogPage, UsersPage } from './components/UsersAndAudit';
 import { HelpPage, SettingsPage } from './components/WorkspacePanels';
+import {
+  dispatchNewDeviceNotifications,
+  enableDeviceAlerts,
+  getNotificationPermissionState,
+  isDeviceAlertsEnabled,
+  seedSeenNotificationIds,
+  setDeviceAlertsPreference,
+  showDeviceNotification,
+  type DevicePermissionState,
+} from './services/deviceNotifications';
 import { api, ApiError } from './services/mockApi';
 import type {
   AppNotification,
@@ -38,10 +49,11 @@ import type {
   BookingStatus,
   CreateAssetPayload,
   CreateBookingPayload,
+  CreateDepartmentPayload,
+  Department,
   InviteUserPayload,
+  UpdateUserPayload,
   User,
-  UserRole,
-  UserStatus,
 } from './types';
 
 type NavTab =
@@ -65,7 +77,7 @@ const TAB_LABELS: Record<NavTab, string> = {
   bookings: 'Bookings',
   assets: 'Asset Library',
   reports: 'Operational Insights',
-  users: 'People & access',
+  users: 'People, departments & access',
   audit: 'Audit log',
   settings: 'Settings',
   help: 'Help centre',
@@ -79,9 +91,18 @@ export default function App() {
   const [assets, setAssets] = useState<Asset[]>([]);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [users, setUsers] = useState<User[]>([]);
+  const [departments, setDepartments] = useState<Department[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
   const [loadingWorkspace, setLoadingWorkspace] = useState(false);
+
+  // Mobile/OS device notification state
+  const [deviceAlertPermission, setDeviceAlertPermission] = useState<DevicePermissionState>(() =>
+    getNotificationPermissionState(),
+  );
+  const [deviceAlertsEnabled, setDeviceAlertsEnabled] = useState<boolean>(() =>
+    isDeviceAlertsEnabled(),
+  );
 
   // Filters passed via dashboard quick links
   const [bookingStatusPreset, setBookingStatusPreset] = useState<string>('all');
@@ -110,18 +131,22 @@ export default function App() {
       setLoadingWorkspace(true);
       try {
         const isAdmin = activeUser.role === 'admin';
-        const [assetsList, bookingsList, usersList, notifList, auditList] = await Promise.all([
-          api.assets.list(),
-          api.bookings.list(),
-          isAdmin ? api.users.list() : Promise.resolve([]),
-          api.notifications.list(),
-          isAdmin ? api.auditEvents.list() : Promise.resolve([]),
-        ]);
+        const [assetsList, bookingsList, usersList, deptsList, notifList, auditList] =
+          await Promise.all([
+            api.assets.list(),
+            api.bookings.list(),
+            isAdmin ? api.users.list() : Promise.resolve([]),
+            api.departments.list(),
+            api.notifications.list(),
+            isAdmin ? api.auditEvents.list() : Promise.resolve([]),
+          ]);
         setAssets(assetsList);
         setBookings(bookingsList);
         setUsers(usersList);
+        setDepartments(deptsList);
         setNotifications(notifList);
         setAuditEvents(auditList);
+        await dispatchNewDeviceNotifications(activeUser.id, notifList);
       } catch (err) {
         pushToast(
           err instanceof ApiError ? err.message : 'Unable to refresh workspace data.',
@@ -139,6 +164,25 @@ export default function App() {
       void loadWorkspaceData(session.user);
     }
   }, [session, loadWorkspaceData]);
+
+  // Poll notifications periodically so User/Admin phones get live OS notification pop-ups
+  useEffect(() => {
+    if (!session) return;
+    const activeUserId = session.user.id;
+    const timer = window.setInterval(async () => {
+      try {
+        const freshList = await api.notifications.list();
+        setNotifications(freshList);
+        const arrived = await dispatchNewDeviceNotifications(activeUserId, freshList);
+        if (arrived.length > 0) {
+          pushToast(`${arrived[0].title}: ${arrived[0].message}`);
+        }
+      } catch {
+        // Ignore transient offline poll failures
+      }
+    }, 12000);
+    return () => window.clearInterval(timer);
+  }, [session, pushToast]);
 
   useEffect(() => {
     if (!showNotifPopover && !showProfileMenu && !mobileNavOpen) return;
@@ -233,19 +277,28 @@ export default function App() {
     }
   };
 
+  const handleDeleteAsset = async (id: string): Promise<boolean> => {
+    try {
+      await api.assets.delete(id);
+      pushToast('Removed asset from hospital inventory.');
+      if (session) await loadWorkspaceData(session.user);
+      return true;
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : 'Unable to delete asset.', 'error');
+      return false;
+    }
+  };
+
   const handleInviteUser = async (payload: InviteUserPayload) => {
     const invited = await api.users.invite(payload);
     pushToast(`Invited ${invited.name} to Uganda Martyrs Lubaga Hospital.`);
     if (session) await loadWorkspaceData(session.user);
   };
 
-  const handleUpdateUser = async (
-    id: string,
-    patch: Partial<{ role: UserRole; status: UserStatus }>,
-  ) => {
+  const handleUpdateUser = async (id: string, patch: UpdateUserPayload): Promise<boolean> => {
     try {
       const updated = await api.users.update(id, patch);
-      pushToast(`Updated access for ${updated.name}.`);
+      pushToast(`Updated account for ${updated.name}.`);
       if (session) {
         if (updated.id === session.user.id) {
           setSession({ ...session, user: updated });
@@ -253,8 +306,67 @@ export default function App() {
           await loadWorkspaceData(session.user);
         }
       }
+      return true;
     } catch (err) {
       pushToast(err instanceof ApiError ? err.message : 'Unable to update member.', 'error');
+      return false;
+    }
+  };
+
+  const handleDeleteUser = async (id: string): Promise<boolean> => {
+    try {
+      await api.users.delete(id);
+      pushToast('Deleted user account.');
+      if (session) await loadWorkspaceData(session.user);
+      return true;
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : 'Unable to delete user.', 'error');
+      return false;
+    }
+  };
+
+  const handleCreateDepartment = async (payload: CreateDepartmentPayload) => {
+    const created = await api.departments.create(payload);
+    pushToast(`Added department "${created.name}".`);
+    if (session) await loadWorkspaceData(session.user);
+  };
+
+  const handleDeleteDepartment = async (id: string) => {
+    await api.departments.delete(id);
+    pushToast('Deleted department.');
+    if (session) await loadWorkspaceData(session.user);
+  };
+
+  const handleEnableDeviceAlerts = async () => {
+    if (!session) return;
+    const perm = await enableDeviceAlerts(session.user.id, notifications);
+    setDeviceAlertPermission(perm);
+    if (perm === 'granted') {
+      setDeviceAlertsEnabled(true);
+      pushToast('Phone & desktop notification pop-ups enabled.');
+    } else if (perm === 'denied') {
+      setDeviceAlertsEnabled(false);
+      pushToast('Notification permission blocked in browser settings.', 'error');
+    } else if (perm === 'unsupported') {
+      pushToast('This browser does not support OS notification pop-ups.', 'error');
+    }
+  };
+
+  const handleDisableDeviceAlerts = () => {
+    setDeviceAlertsPreference(false);
+    setDeviceAlertsEnabled(false);
+    pushToast('Mobile notification pop-ups paused.');
+  };
+
+  const handleTestDeviceAlert = async () => {
+    const sent = await showDeviceNotification('Uganda Martyrs Lubaga Hospital', {
+      body: 'Test notification pop-up — your phone alerts are working properly.',
+      tag: 'lubaga-test-alert',
+    });
+    if (sent) {
+      pushToast('Test notification pop-up dispatched.');
+    } else {
+      pushToast('Unable to dispatch pop-up. Check browser notification permissions.', 'error');
     }
   };
 
@@ -283,6 +395,7 @@ export default function App() {
         <OfflineIndicator />
         <AuthScreen
           onAuthenticated={(newSession) => {
+            seedSeenNotificationIds(newSession.user.id, []);
             setSession(newSession);
             pushToast(`Signed in as ${newSession.user.name}.`);
           }}
@@ -480,16 +593,32 @@ export default function App() {
                 <div className="af-popover" role="region" aria-label="Notifications">
                   <div className="af-popover-header">
                     <span className="af-popover-title">Notifications</span>
-                    {unreadNotifCount > 0 && (
-                      <button
-                        type="button"
-                        className="af-btn af-btn-ghost af-btn-sm"
-                        onClick={handleMarkAllNotificationsRead}
-                      >
-                        <Check size={14} />
-                        <span>Mark all read</span>
-                      </button>
-                    )}
+                    <div className="af-actions-row">
+                      {!deviceAlertsEnabled &&
+                        deviceAlertPermission !== 'unsupported' &&
+                        deviceAlertPermission !== 'denied' && (
+                          <button
+                            type="button"
+                            className="af-btn af-btn-teal af-btn-sm"
+                            onClick={() => {
+                              void handleEnableDeviceAlerts();
+                            }}
+                          >
+                            <BellRing size={13} />
+                            <span>Phone alerts</span>
+                          </button>
+                        )}
+                      {unreadNotifCount > 0 && (
+                        <button
+                          type="button"
+                          className="af-btn af-btn-ghost af-btn-sm"
+                          onClick={handleMarkAllNotificationsRead}
+                        >
+                          <Check size={14} />
+                          <span>Mark all read</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div className="af-popover-body">
                     {notifications.length === 0 ? (
@@ -609,6 +738,9 @@ export default function App() {
                   assets={assets}
                   bookings={bookings}
                   notifications={notifications}
+                  deviceAlertPermission={deviceAlertPermission}
+                  deviceAlertsEnabled={deviceAlertsEnabled}
+                  onEnableDeviceAlerts={handleEnableDeviceAlerts}
                   onNavigate={(tab, preset) => navigateTo(tab, preset)}
                   onNewBooking={() => {
                     setBookingModalAssetId(undefined);
@@ -641,6 +773,7 @@ export default function App() {
                   currentUser={currentUser}
                   onCreateAsset={handleCreateAsset}
                   onUpdateAsset={handleUpdateAsset}
+                  onDeleteAsset={handleDeleteAsset}
                   onBookAsset={(assetId) => {
                     setBookingModalAssetId(assetId);
                     setShowBookingModal(true);
@@ -653,9 +786,13 @@ export default function App() {
               {activeTab === 'users' && isAdminPortal && (
                 <UsersPage
                   users={users}
+                  departments={departments}
                   currentUser={currentUser}
                   onInviteUser={handleInviteUser}
                   onUpdateUser={handleUpdateUser}
+                  onDeleteUser={handleDeleteUser}
+                  onCreateDepartment={handleCreateDepartment}
+                  onDeleteDepartment={handleDeleteDepartment}
                 />
               )}
 
@@ -664,7 +801,16 @@ export default function App() {
               )}
 
               {activeTab === 'settings' && (
-                <SettingsPage currentUser={currentUser} mode={session.mode} portal={activePortal} />
+                <SettingsPage
+                  currentUser={currentUser}
+                  mode={session.mode}
+                  portal={activePortal}
+                  deviceAlertPermission={deviceAlertPermission}
+                  deviceAlertsEnabled={deviceAlertsEnabled}
+                  onEnableDeviceAlerts={handleEnableDeviceAlerts}
+                  onDisableDeviceAlerts={handleDisableDeviceAlerts}
+                  onTestDeviceAlert={handleTestDeviceAlert}
+                />
               )}
 
               {activeTab === 'help' && <HelpPage onNavigate={(tab) => navigateTo(tab)} />}

@@ -1,4 +1,5 @@
-import { BookOpen, CheckCircle2, Shield, Smartphone } from 'lucide-react';
+import { BellOff, BellRing, BookOpen, CheckCircle2, Shield, Smartphone } from 'lucide-react';
+import type { DevicePermissionState } from '../services/deviceNotifications';
 import type { User } from '../types';
 import { OrgLogo } from './AssetIcons';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -7,10 +8,20 @@ export function SettingsPage({
   currentUser,
   mode,
   portal,
+  deviceAlertPermission,
+  deviceAlertsEnabled,
+  onEnableDeviceAlerts,
+  onDisableDeviceAlerts,
+  onTestDeviceAlert,
 }: {
   currentUser: User;
   mode: 'api' | 'local';
   portal: 'user' | 'admin';
+  deviceAlertPermission: DevicePermissionState;
+  deviceAlertsEnabled: boolean;
+  onEnableDeviceAlerts: () => Promise<void>;
+  onDisableDeviceAlerts: () => void;
+  onTestDeviceAlert: () => Promise<void>;
 }) {
   return (
     <>
@@ -18,7 +29,7 @@ export function SettingsPage({
         <div>
           <h1 className="af-page-title">Account & Workspace Settings</h1>
           <p className="af-page-subtitle">
-            Review your active operator profile, portal tier, and data persistence mode.
+            Review your active operator profile, portal tier, and mobile notification preferences.
           </p>
         </div>
       </div>
@@ -71,7 +82,7 @@ export function SettingsPage({
           <div className="af-card-header">
             <div>
               <h2 className="af-card-title">Workspace & App Access</h2>
-              <p className="af-card-subtitle">Hospital hub, transport mode, and mobile install</p>
+              <p className="af-card-subtitle">Hospital hub, mobile alerts, and app installation</p>
             </div>
           </div>
           <div className="af-card-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -101,6 +112,67 @@ export function SettingsPage({
                 </span>
               </div>
             </div>
+
+            <div className="af-attention-card" style={{ flexWrap: 'wrap' }}>
+              <div>
+                <div className="af-cell-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  {deviceAlertsEnabled ? (
+                    <BellRing size={16} color="#ff772c" />
+                  ) : (
+                    <BellOff size={16} color="#93a7c7" />
+                  )}
+                  <span>Mobile Notification Pop-ups</span>
+                </div>
+                <div className="af-cell-sub">
+                  {deviceAlertPermission === 'unsupported'
+                    ? 'Browser does not support OS notification pop-ups'
+                    : deviceAlertPermission === 'denied'
+                      ? 'Notifications blocked in browser/device settings'
+                      : deviceAlertsEnabled
+                        ? 'Active — phone & desktop pop-ups trigger on booking updates'
+                        : 'Enable pop-ups for approvals, handovers, and returns'}
+                </div>
+              </div>
+
+              <div className="af-actions-row">
+                {deviceAlertPermission !== 'unsupported' && deviceAlertPermission !== 'denied' && (
+                  <>
+                    {deviceAlertsEnabled ? (
+                      <>
+                        <button
+                          type="button"
+                          className="af-btn af-btn-secondary af-btn-sm"
+                          onClick={() => {
+                            void onTestDeviceAlert();
+                          }}
+                        >
+                          Send test alert
+                        </button>
+                        <button
+                          type="button"
+                          className="af-btn af-btn-danger af-btn-sm"
+                          onClick={onDisableDeviceAlerts}
+                        >
+                          Disable
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="af-btn af-btn-teal af-btn-sm"
+                        onClick={() => {
+                          void onEnableDeviceAlerts();
+                        }}
+                      >
+                        <BellRing size={14} />
+                        <span>Enable phone alerts</span>
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+
             <div className="af-alert af-alert-info">
               <CheckCircle2 size={16} style={{ flexShrink: 0, marginTop: 2 }} />
               <span>

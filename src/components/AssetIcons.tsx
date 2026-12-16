@@ -302,3 +302,73 @@ export function isBookingOverdue(
   }
   return booking.end < todayIso;
 }
+
+export interface AdminRequestFlag {
+  tone: 'orange' | 'red' | 'green';
+  label: string;
+  detail: string;
+}
+
+export const LONG_WAIT_THRESHOLD_HOURS = 4;
+
+export function getAdminRequestFlag(
+  booking: Pick<Booking, 'status' | 'createdAt'>,
+  nowMs: number = Date.now(),
+): AdminRequestFlag | null {
+  if (booking.status === 'Approved') {
+    return {
+      tone: 'orange',
+      label: 'Reserved',
+      detail: 'Approved · Awaiting pickup',
+    };
+  }
+
+  if (booking.status === 'Issued') {
+    return {
+      tone: 'green',
+      label: 'In use',
+      detail: 'Issued · Active custody',
+    };
+  }
+
+  if (booking.status === 'Pending approval') {
+    const createdMs = Date.parse(booking.createdAt);
+    if (!Number.isNaN(createdMs)) {
+      const waitHours = (nowMs - createdMs) / 3600000;
+      if (waitHours >= LONG_WAIT_THRESHOLD_HOURS) {
+        const rounded = Math.max(LONG_WAIT_THRESHOLD_HOURS, Math.round(waitHours));
+        const waitText = rounded >= 24 ? `${Math.round(rounded / 24)}d` : `${rounded}h`;
+        return {
+          tone: 'red',
+          label: `Waited ${waitText}`,
+          detail: 'Waiting long for approval',
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
+export function escapeCsvCell(value: string | number | undefined | null): string {
+  const str = value === undefined || value === null ? '' : String(value);
+  const formulaSafe = /^[=@\t\r]/.test(str) ? `'${str}` : str;
+  const safe = formulaSafe.replace(/"/g, '""');
+  return `"${safe}"`;
+}
+
+export function downloadCsvFile(
+  filename: string,
+  rows: Array<Array<string | number | undefined | null>>,
+): void {
+  const csvContent = rows.map((row) => row.map(escapeCsvCell).join(',')).join('\r\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}

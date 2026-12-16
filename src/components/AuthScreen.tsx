@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -12,7 +12,7 @@ import {
   User as UserIcon,
 } from 'lucide-react';
 import { api, ApiError } from '../services/mockApi';
-import type { AuthSession, PortalType } from '../types';
+import type { AuthSession, Department, PortalType } from '../types';
 import { OrgLogo } from './AssetIcons';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -31,12 +31,32 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [name, setName] = useState('');
   const [department, setDepartment] = useState('');
+  const [departments, setDepartments] = useState<Department[]>([]);
   const [otpEmail, setOtpEmail] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    api.departments
+      .list()
+      .then((list) => {
+        if (!active) return;
+        setDepartments(list);
+        if (list.length > 0) {
+          setDepartment((prev) => prev || list[0].name);
+        }
+      })
+      .catch(() => {
+        // Fallback to manual department entry if directory unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
   const phoneDigits = phone.replace(/\D/g, '');
@@ -410,15 +430,34 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                 <label className="af-label" htmlFor="reg-dept">
                   Department / Ward
                 </label>
-                <input
-                  id="reg-dept"
-                  type="text"
-                  className="af-input"
-                  value={department}
-                  onChange={(e) => setDepartment(e.target.value)}
-                  placeholder="e.g. Diagnostics & Imaging"
-                  required
-                />
+                {departments.length > 0 ? (
+                  <select
+                    id="reg-dept"
+                    className="af-select"
+                    value={department}
+                    onChange={(e) => setDepartment(e.target.value)}
+                    required
+                  >
+                    <option value="" disabled>
+                      Select hospital department...
+                    </option>
+                    {departments.map((dep) => (
+                      <option key={dep.id} value={dep.name}>
+                        {dep.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    id="reg-dept"
+                    type="text"
+                    className="af-input"
+                    value={department}
+                    onChange={(e) => setDepartment(e.target.value)}
+                    placeholder="e.g. Diagnostics & Imaging"
+                    required
+                  />
+                )}
               </div>
 
               <div className="af-field">

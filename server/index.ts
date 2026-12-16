@@ -139,6 +139,13 @@ export interface NotificationRecord {
   relatedBookingId?: string;
 }
 
+export interface DepartmentRecord {
+  id: string;
+  name: string;
+  code?: string;
+  createdAt: string;
+}
+
 export interface AuditEventRecord {
   id: string;
   action:
@@ -147,14 +154,18 @@ export interface AuditEventRecord {
     | 'user.activated'
     | 'user.invited'
     | 'user.updated'
+    | 'user.deleted'
+    | 'department.created'
+    | 'department.deleted'
     | 'asset.created'
     | 'asset.updated'
+    | 'asset.deleted'
     | 'booking.created'
     | 'booking.status_changed';
   actorId: string;
   actorName: string;
   actorEmail: string;
-  targetType: 'user' | 'asset' | 'booking' | 'session';
+  targetType: 'user' | 'asset' | 'booking' | 'session' | 'department';
   targetId: string;
   details: string;
   createdAt: string;
@@ -162,6 +173,7 @@ export interface AuditEventRecord {
 
 interface DataStore {
   users: StoredUser[];
+  departments: DepartmentRecord[];
   sessions: StoredSession[];
   otps: StoredOtp[];
   assets: AssetRecord[];
@@ -280,9 +292,27 @@ function resolveDataDir(customDir?: string): string {
   return path.isAbsolute(target) ? path.resolve(target) : path.resolve(baseRoot, target);
 }
 
+const DEFAULT_DEPARTMENTS: Array<{ id: string; name: string; code: string }> = [
+  { id: 'dep-it', name: 'IT Operations', code: 'IT-OPS' },
+  { id: 'dep-eng', name: 'Field Engineering', code: 'FLD-ENG' },
+  { id: 'dep-comms', name: 'Communications', code: 'COMMS' },
+  { id: 'dep-fac', name: 'Facilities & Logistics', code: 'FAC-LOG' },
+  { id: 'dep-res', name: 'Research & M&E', code: 'RES-ME' },
+  { id: 'dep-ped', name: 'Pediatrics', code: 'PED' },
+  { id: 'dep-mat', name: 'Maternal & Obstetrics', code: 'MAT-OBS' },
+  { id: 'dep-diag', name: 'Diagnostics & Imaging', code: 'DIAG' },
+];
+
 function createSeedStore(): DataStore {
   const now = new Date();
   const demoPasswordHash = hashPassword('demo-password');
+
+  const departments: DepartmentRecord[] = DEFAULT_DEPARTMENTS.map((dep, idx) => ({
+    id: dep.id,
+    name: dep.name,
+    code: dep.code,
+    createdAt: addHoursIso(now, -24 * (95 - idx)),
+  }));
 
   const users: StoredUser[] = [
     {
@@ -745,6 +775,7 @@ function createSeedStore(): DataStore {
 
   return {
     users,
+    departments,
     sessions: [],
     otps: [],
     assets,
@@ -784,7 +815,27 @@ class StoreRepository {
   load(): DataStore {
     if (this.cache) return this.cache;
     const raw = fs.readFileSync(this.storePath, 'utf8');
-    this.cache = JSON.parse(raw) as DataStore;
+    const parsed = JSON.parse(raw) as DataStore;
+    if (!Array.isArray(parsed.departments) || parsed.departments.length === 0) {
+      const nowIso = new Date().toISOString();
+      const map = new Map<string, DepartmentRecord>();
+      for (const dep of DEFAULT_DEPARTMENTS) {
+        map.set(dep.name.toLowerCase(), { ...dep, createdAt: nowIso });
+      }
+      for (const u of parsed.users || []) {
+        const clean = u.department?.trim();
+        if (clean && !map.has(clean.toLowerCase())) {
+          map.set(clean.toLowerCase(), {
+            id: `dep-${crypto.randomUUID().slice(0, 8)}`,
+            name: clean,
+            createdAt: nowIso,
+          });
+        }
+      }
+      parsed.departments = Array.from(map.values());
+      this.writeAtomic(parsed);
+    }
+    this.cache = parsed;
     return this.cache;
   }
 
@@ -1260,9 +1311,90 @@ export function createApp(options?: { dataDir?: string }): express.Express {
     res.status(201).json({ user: sanitizeUser(created) });
   });
 
+  // -------------------------------------------------------------------------
+  // Departments
+  // -------------------------------------------------------------------------
+  app.get('/api/departments', (_req: Request, res: Response) => {
+    const store = repo.load();
+    const sorted = [...store.departments].sort((a, b) => a.name.localeCompare(b.name));
+    res.json({ departments: sorted });
+  });
+
+  app.post('/api/departments', requireAuth, requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+    const { name, code } = req.body as Partial<{ name: string; code: string }>;
+    const cleanName = typeof name === 'string' ? name.trim().replace(/\s+/g, ' ') : '';
+    const cleanCode =
+      typeof code === 'string' && code.trim()
+        ? code.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 12)
+        : undefined;
+
+    if (cleanName.length < 2 || cleanName.length > 80) {
+      res.status(400).json({ error: 'Department name must be between 2 and 80 characters.' });
+      return;
+    }
+
+    const store = repo.load();
+    if (store.departments.some((d) => d.name.toLowerCase() === cleanName.toLowerCase())) {
+      res.status(409).json({ error: `Department "${cleanName}" already exists.` });
+      return;
+    }
+
+    const department: DepartmentRecord = {
+      id: `dep-${crypto.randomUUID().slice(0, 8)}`,
+      name: cleanName,
+      ...(cleanCode ? { code: cleanCode } : {}),
+      createdAt: new Date().toISOString(),
+    };
+    store.departments.push(department);
+
+    appendAudit(store, {
+      action: 'department.created',
+      actorId: req.user!.id,
+      actorName: req.user!.name,
+      actorEmail: req.user!.email,
+      targetType: 'department',
+      targetId: department.id,
+      details: `Added department "${department.name}"${department.code ? ` (${department.code})` : ''}.`,
+    });
+
+    repo.save(store);
+    res.status(201).json({ department });
+  });
+
+  app.delete('/api/departments/:id', requireAuth, requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+    const depId = String(req.params.id);
+    const store = repo.load();
+    const idx = store.departments.findIndex((d) => d.id === depId);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Department not found.' });
+      return;
+    }
+    if (store.departments.length <= 1) {
+      res.status(400).json({ error: 'At least one hospital department must remain.' });
+      return;
+    }
+
+    const [removed] = store.departments.splice(idx, 1);
+    appendAudit(store, {
+      action: 'department.deleted',
+      actorId: req.user!.id,
+      actorName: req.user!.name,
+      actorEmail: req.user!.email,
+      targetType: 'department',
+      targetId: removed.id,
+      details: `Deleted department "${removed.name}".`,
+    });
+
+    repo.save(store);
+    res.json({ ok: true, id: removed.id });
+  });
+
   app.patch('/api/users/:id', requireAuth, requireAdmin, (req: AuthenticatedRequest, res: Response) => {
     const userId = String(req.params.id);
-    const { role, status, department } = req.body as Partial<{
+    const { name, email, phone, role, status, department } = req.body as Partial<{
+      name: string;
+      email: string;
+      phone: string;
       role: UserRole;
       status: UserStatus;
       department: string;
@@ -1290,6 +1422,51 @@ export function createApp(options?: { dataDir?: string }): express.Express {
     }
 
     const changes: string[] = [];
+
+    if (typeof name === 'string') {
+      const cleanName = name.trim();
+      if (cleanName.length < 2) {
+        res.status(400).json({ error: 'Full name must be at least 2 characters.' });
+        return;
+      }
+      if (target.name !== cleanName) {
+        target.name = cleanName;
+        target.avatarInitials = makeInitials(cleanName);
+        changes.push(`name=${cleanName}`);
+      }
+    }
+
+    if (typeof email === 'string') {
+      const cleanEmail = email.trim().toLowerCase();
+      if (!cleanEmail.includes('@')) {
+        res.status(400).json({ error: 'Enter a valid work email address.' });
+        return;
+      }
+      if (
+        store.users.some((u) => u.id !== target.id && u.email.toLowerCase() === cleanEmail)
+      ) {
+        res.status(409).json({ error: 'Another account already uses that work email.' });
+        return;
+      }
+      if (target.email !== cleanEmail) {
+        target.email = cleanEmail;
+        changes.push(`email=${cleanEmail}`);
+      }
+    }
+
+    if (phone !== undefined) {
+      const cleanPhone = normalizePhone(phone);
+      if (cleanPhone && !isValidPhone(cleanPhone)) {
+        res.status(400).json({ error: 'Enter a valid phone number (at least 7 digits).' });
+        return;
+      }
+      const nextPhone = cleanPhone || undefined;
+      if (target.phone !== nextPhone) {
+        target.phone = nextPhone;
+        changes.push(`phone=${nextPhone || 'cleared'}`);
+      }
+    }
+
     if (role === 'admin' || role === 'user') {
       if (target.role !== role) changes.push(`role=${role}`);
       target.role = role;
@@ -1301,9 +1478,16 @@ export function createApp(options?: { dataDir?: string }): express.Express {
         store.sessions = store.sessions.filter((s) => s.userId !== target.id);
       }
     }
-    if (typeof department === 'string' && department.trim().length >= 2) {
-      target.department = department.trim();
-      changes.push(`department=${target.department}`);
+    if (typeof department === 'string') {
+      const cleanDept = department.trim();
+      if (cleanDept.length < 2) {
+        res.status(400).json({ error: 'Department must be at least 2 characters.' });
+        return;
+      }
+      if (target.department !== cleanDept) {
+        target.department = cleanDept;
+        changes.push(`department=${cleanDept}`);
+      }
     }
 
     appendAudit(store, {
@@ -1318,6 +1502,56 @@ export function createApp(options?: { dataDir?: string }): express.Express {
 
     repo.save(store);
     res.json({ user: sanitizeUser(target) });
+  });
+
+  app.delete('/api/users/:id', requireAuth, requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+    const userId = String(req.params.id);
+    const store = repo.load();
+    const idx = store.users.findIndex((u) => u.id === userId);
+    if (idx === -1) {
+      res.status(404).json({ error: 'User account not found.' });
+      return;
+    }
+
+    const target = store.users[idx];
+    if (target.id === req.user!.id) {
+      res.status(400).json({ error: 'You cannot delete your own active administrator account.' });
+      return;
+    }
+
+    const activeAdmins = store.users.filter((u) => u.role === 'admin' && u.status === 'Active');
+    if (target.role === 'admin' && target.status === 'Active' && activeAdmins.length <= 1) {
+      res.status(400).json({ error: 'Cannot delete the last active administrator account.' });
+      return;
+    }
+
+    const holdingEquipment = store.bookings.some(
+      (b) => b.requesterId === target.id && (b.status === 'Approved' || b.status === 'Issued'),
+    );
+    if (holdingEquipment) {
+      res.status(409).json({
+        error: 'Cannot delete account while user holds approved or issued equipment reservations.',
+      });
+      return;
+    }
+
+    store.users.splice(idx, 1);
+    store.sessions = store.sessions.filter((s) => s.userId !== target.id);
+    store.otps = store.otps.filter((o) => o.email !== target.email.toLowerCase());
+    store.notifications = store.notifications.filter((n) => n.userId !== target.id);
+
+    appendAudit(store, {
+      action: 'user.deleted',
+      actorId: req.user!.id,
+      actorName: req.user!.name,
+      actorEmail: req.user!.email,
+      targetType: 'user',
+      targetId: target.id,
+      details: `Deleted account for ${target.name} (${target.email}, ${target.department}).`,
+    });
+
+    repo.save(store);
+    res.json({ ok: true, id: target.id });
   });
 
   // -------------------------------------------------------------------------
@@ -1447,6 +1681,43 @@ export function createApp(options?: { dataDir?: string }): express.Express {
 
     repo.save(store);
     res.json({ asset });
+  });
+
+  app.delete('/api/assets/:id', requireAuth, requireAdmin, (req: AuthenticatedRequest, res: Response) => {
+    const assetId = String(req.params.id);
+    const store = repo.load();
+    const idx = store.assets.findIndex((a) => a.id === assetId);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Asset not found.' });
+      return;
+    }
+
+    const asset = store.assets[idx];
+    const hasBlockingBooking = store.bookings.some(
+      (b) =>
+        b.assetId === asset.id &&
+        (b.status === 'Pending approval' || b.status === 'Approved' || b.status === 'Issued'),
+    );
+    if (hasBlockingBooking) {
+      res.status(409).json({
+        error: 'Cannot delete asset while it has pending, approved, or issued bookings.',
+      });
+      return;
+    }
+
+    store.assets.splice(idx, 1);
+    appendAudit(store, {
+      action: 'asset.deleted',
+      actorId: req.user!.id,
+      actorName: req.user!.name,
+      actorEmail: req.user!.email,
+      targetType: 'asset',
+      targetId: asset.id,
+      details: `Removed asset ${asset.name} (${asset.tag}) from inventory.`,
+    });
+
+    repo.save(store);
+    res.json({ ok: true, id: asset.id });
   });
 
   // -------------------------------------------------------------------------

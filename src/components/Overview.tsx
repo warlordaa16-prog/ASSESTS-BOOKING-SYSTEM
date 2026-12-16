@@ -2,17 +2,20 @@ import {
   AlertTriangle,
   ArrowRight,
   Bell,
+  BellRing,
   Boxes,
   CheckCircle2,
   Clock,
   PackageCheck,
   Plus,
 } from 'lucide-react';
+import type { DevicePermissionState } from '../services/deviceNotifications';
 import type { AppNotification, Asset, Booking, PortalType, User } from '../types';
 import {
   bookingBadgeClass,
   formatBookingWindow,
   formatRelativeDate,
+  getAdminRequestFlag,
   getLocalIsoDate,
   isBookingOverdue,
 } from './AssetIcons';
@@ -23,6 +26,9 @@ interface OverviewProps {
   assets: Asset[];
   bookings: Booking[];
   notifications: AppNotification[];
+  deviceAlertPermission: DevicePermissionState;
+  deviceAlertsEnabled: boolean;
+  onEnableDeviceAlerts: () => Promise<void>;
   onNavigate: (tab: 'bookings' | 'assets' | 'reports', filterPreset?: 'pending' | 'overdue') => void;
   onNewBooking: () => void;
   onMarkNotificationRead: (id: string) => void;
@@ -34,6 +40,9 @@ export function Overview({
   assets,
   bookings,
   notifications,
+  deviceAlertPermission,
+  deviceAlertsEnabled,
+  onEnableDeviceAlerts,
   onNavigate,
   onNewBooking,
   onMarkNotificationRead,
@@ -68,6 +77,13 @@ export function Overview({
 
   const recentBookings = scopedBookings.slice(0, 5);
   const firstName = currentUser.name.split(' ')[0] || currentUser.name;
+  const longWaitingCount = isAdminPortal
+    ? pendingBookings.filter((b) => getAdminRequestFlag(b)?.tone === 'red').length
+    : 0;
+  const showPhoneAlertPrompt =
+    deviceAlertPermission !== 'unsupported' &&
+    deviceAlertPermission !== 'denied' &&
+    !deviceAlertsEnabled;
 
   return (
     <>
@@ -98,6 +114,32 @@ export function Overview({
           </button>
         </div>
       </div>
+
+      {showPhoneAlertPrompt && (
+        <div className="af-phone-alert-banner" role="region" aria-label="Phone notification pop-ups">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+            <div className="af-kpi-icon">
+              <BellRing size={17} />
+            </div>
+            <div>
+              <div className="af-cell-title">Enable phone & device notification pop-ups</div>
+              <div className="af-cell-sub" style={{ marginTop: 1 }}>
+                Receive instant alerts on your phone when requests are approved, issued, or returned.
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="af-btn af-btn-teal af-btn-sm"
+            onClick={() => {
+              void onEnableDeviceAlerts();
+            }}
+          >
+            <BellRing size={14} />
+            <span>Turn on phone alerts</span>
+          </button>
+        </div>
+      )}
 
       <section className="af-kpi-grid" aria-label="Operational metrics">
         <article className="af-kpi-card">
@@ -210,22 +252,33 @@ export function Overview({
             {recentBookings.length === 0 ? (
               <div className="af-empty">No bookings recorded yet.</div>
             ) : (
-              recentBookings.map((booking) => (
-                <div key={booking.id} className="af-list-row">
-                  <div style={{ minWidth: 0 }}>
-                    <div className="af-cell-title">
-                      <span className="tabular-nums">{booking.id}</span> · {booking.assetName}
+              recentBookings.map((booking) => {
+                const adminFlag = isAdminPortal ? getAdminRequestFlag(booking) : null;
+                return (
+                  <div key={booking.id} className="af-list-row">
+                    <div style={{ minWidth: 0 }}>
+                      <div className="af-cell-title">
+                        <span className="tabular-nums">{booking.id}</span> · {booking.assetName}
+                      </div>
+                      <div className="af-cell-sub">
+                        {booking.requesterName} ({booking.department}) ·{' '}
+                        <span className="tabular-nums">{formatBookingWindow(booking)}</span>
+                      </div>
                     </div>
-                    <div className="af-cell-sub">
-                      {booking.requesterName} ({booking.department}) ·{' '}
-                      <span className="tabular-nums">{formatBookingWindow(booking)}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                      {adminFlag && (
+                        <span className={`af-admin-flag af-admin-flag-${adminFlag.tone}`}>
+                          <span className="af-admin-flag-dot" />
+                          <span>{adminFlag.label}</span>
+                        </span>
+                      )}
+                      <span className={`af-badge ${bookingBadgeClass(booking.status)}`}>
+                        {booking.status}
+                      </span>
                     </div>
                   </div>
-                  <span className={`af-badge ${bookingBadgeClass(booking.status)}`}>
-                    {booking.status}
-                  </span>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </article>
@@ -243,10 +296,18 @@ export function Overview({
           <div className="af-attention-stack">
             <div className="af-attention-card">
               <div>
-                <div className="af-cell-title">
-                  <span className="tabular-nums">{pendingBookings.length}</span> pending{' '}
-                  {isAdminPortal ? 'approval' : 'request'}
-                  {pendingBookings.length === 1 ? '' : 's'}
+                <div className="af-cell-title" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span>
+                    <span className="tabular-nums">{pendingBookings.length}</span> pending{' '}
+                    {isAdminPortal ? 'approval' : 'request'}
+                    {pendingBookings.length === 1 ? '' : 's'}
+                  </span>
+                  {isAdminPortal && longWaitingCount > 0 && (
+                    <span className="af-admin-flag af-admin-flag-red">
+                      <span className="af-admin-flag-dot" />
+                      <span>{longWaitingCount} waited long</span>
+                    </span>
+                  )}
                 </div>
                 <div className="af-cell-sub">
                   {isAdminPortal

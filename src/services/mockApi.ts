@@ -8,14 +8,15 @@ import type {
   BookingStatus,
   CreateAssetPayload,
   CreateBookingPayload,
+  CreateDepartmentPayload,
+  Department,
   InviteUserPayload,
   PortalType,
   RegisterPayload,
   RegisterResponse,
   ReportSummary,
+  UpdateUserPayload,
   User,
-  UserRole,
-  UserStatus,
 } from '../types';
 
 const API_BASE = (import.meta.env.VITE_API_URL ?? '').trim().replace(/\/+$/, '');
@@ -37,6 +38,7 @@ interface LocalOtpRecord {
 
 interface LocalStore {
   users: LocalUserRecord[];
+  departments: Department[];
   otps: LocalOtpRecord[];
   assets: Asset[];
   bookings: Booking[];
@@ -113,9 +115,26 @@ function bookingWindowsOverlap(
   return aS < bE && bS < aE;
 }
 
+const DEFAULT_DEPARTMENTS: Array<{ id: string; name: string; code: string }> = [
+  { id: 'dep-it', name: 'IT Operations', code: 'IT-OPS' },
+  { id: 'dep-eng', name: 'Field Engineering', code: 'FLD-ENG' },
+  { id: 'dep-comms', name: 'Communications', code: 'COMMS' },
+  { id: 'dep-fac', name: 'Facilities & Logistics', code: 'FAC-LOG' },
+  { id: 'dep-res', name: 'Research & M&E', code: 'RES-ME' },
+  { id: 'dep-ped', name: 'Pediatrics', code: 'PED' },
+  { id: 'dep-mat', name: 'Maternal & Obstetrics', code: 'MAT-OBS' },
+  { id: 'dep-diag', name: 'Diagnostics & Imaging', code: 'DIAG' },
+];
+
 function createInitialLocalStore(): LocalStore {
   const now = new Date();
   return {
+    departments: DEFAULT_DEPARTMENTS.map((dep, idx) => ({
+      id: dep.id,
+      name: dep.name,
+      code: dep.code,
+      createdAt: addHoursIso(now, -24 * (95 - idx)),
+    })),
     users: [
       {
         id: 'usr-maya',
@@ -579,9 +598,32 @@ function loadLocalStore(): LocalStore {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as LocalStore;
+      let changed = false;
       const ntf4 = parsed.notifications?.find((n) => n.id === 'ntf-4');
       if (ntf4 && !ntf4.userId) {
         ntf4.userId = 'usr-grace';
+        changed = true;
+      }
+      if (!Array.isArray(parsed.departments) || parsed.departments.length === 0) {
+        const nowIso = new Date().toISOString();
+        const map = new Map<string, Department>();
+        for (const dep of DEFAULT_DEPARTMENTS) {
+          map.set(dep.name.toLowerCase(), { ...dep, createdAt: nowIso });
+        }
+        for (const u of parsed.users || []) {
+          const clean = u.department?.trim();
+          if (clean && !map.has(clean.toLowerCase())) {
+            map.set(clean.toLowerCase(), {
+              id: `dep-${Date.now().toString(36)}-${map.size}`,
+              name: clean,
+              createdAt: nowIso,
+            });
+          }
+        }
+        parsed.departments = Array.from(map.values());
+        changed = true;
+      }
+      if (changed) {
         saveLocalStore(parsed);
       }
       return parsed;
@@ -1151,10 +1193,7 @@ export const api = {
       return data.user;
     },
 
-    async update(
-      id: string,
-      patch: Partial<{ role: UserRole; status: UserStatus; department: string }>,
-    ): Promise<User> {
+    async update(id: string, patch: UpdateUserPayload): Promise<User> {
       const data = await requestWithFallback<{ user: User }>(
         `/api/users/${encodeURIComponent(id)}`,
         { method: 'PATCH', body: JSON.stringify(patch) },
@@ -1179,10 +1218,63 @@ export const api = {
             throw new ApiError('At least one active administrator is required.', 400);
           }
 
-          if (patch.role) target.role = patch.role;
-          if (patch.status) target.status = patch.status;
-          if (patch.department && patch.department.trim().length >= 2) {
-            target.department = patch.department.trim();
+          const changes: string[] = [];
+
+          if (typeof patch.name === 'string') {
+            const cleanName = patch.name.trim();
+            if (cleanName.length < 2) {
+              throw new ApiError('Full name must be at least 2 characters.', 400);
+            }
+            if (target.name !== cleanName) {
+              target.name = cleanName;
+              target.avatarInitials = makeInitials(cleanName);
+              changes.push(`name=${cleanName}`);
+            }
+          }
+
+          if (typeof patch.email === 'string') {
+            const cleanEmail = patch.email.trim().toLowerCase();
+            if (!cleanEmail.includes('@')) {
+              throw new ApiError('Enter a valid work email address.', 400);
+            }
+            if (store.users.some((u) => u.id !== target.id && u.email.toLowerCase() === cleanEmail)) {
+              throw new ApiError('Another account already uses that work email.', 409);
+            }
+            if (target.email !== cleanEmail) {
+              target.email = cleanEmail;
+              changes.push(`email=${cleanEmail}`);
+            }
+          }
+
+          if (patch.phone !== undefined) {
+            const cleanPhone = normalizePhone(patch.phone);
+            if (cleanPhone && !isValidPhone(cleanPhone)) {
+              throw new ApiError('Enter a valid phone number (at least 7 digits).', 400);
+            }
+            const nextPhone = cleanPhone || undefined;
+            if (target.phone !== nextPhone) {
+              target.phone = nextPhone;
+              changes.push(`phone=${nextPhone || 'cleared'}`);
+            }
+          }
+
+          if (patch.role) {
+            if (target.role !== patch.role) changes.push(`role=${patch.role}`);
+            target.role = patch.role;
+          }
+          if (patch.status) {
+            if (target.status !== patch.status) changes.push(`status=${patch.status}`);
+            target.status = patch.status;
+          }
+          if (typeof patch.department === 'string') {
+            const cleanDept = patch.department.trim();
+            if (cleanDept.length < 2) {
+              throw new ApiError('Department must be at least 2 characters.', 400);
+            }
+            if (target.department !== cleanDept) {
+              target.department = cleanDept;
+              changes.push(`department=${cleanDept}`);
+            }
           }
 
           store.auditEvents.unshift({
@@ -1193,7 +1285,7 @@ export const api = {
             actorEmail: actor.email,
             targetType: 'user',
             targetId: target.id,
-            details: `Updated ${target.name} (${target.role}, ${target.status}).`,
+            details: `Updated ${target.name} (${changes.join(', ') || 'no changes'}).`,
             createdAt: new Date().toISOString(),
           });
           saveLocalStore(store);
@@ -1201,6 +1293,152 @@ export const api = {
         },
       );
       return data.user;
+    },
+
+    async delete(id: string): Promise<void> {
+      await requestWithFallback<{ ok: boolean; id: string }>(
+        `/api/users/${encodeURIComponent(id)}`,
+        { method: 'DELETE' },
+        () => {
+          const actor = requireLocalAdmin();
+          const store = loadLocalStore();
+          const idx = store.users.findIndex((u) => u.id === id);
+          if (idx === -1) throw new ApiError('User account not found.', 404);
+
+          const target = store.users[idx];
+          if (target.id === actor.id) {
+            throw new ApiError('You cannot delete your own active administrator account.', 400);
+          }
+
+          const activeAdmins = store.users.filter((u) => u.role === 'admin' && u.status === 'Active');
+          if (target.role === 'admin' && target.status === 'Active' && activeAdmins.length <= 1) {
+            throw new ApiError('Cannot delete the last active administrator account.', 400);
+          }
+
+          const holdingEquipment = store.bookings.some(
+            (b) => b.requesterId === target.id && (b.status === 'Approved' || b.status === 'Issued'),
+          );
+          if (holdingEquipment) {
+            throw new ApiError(
+              'Cannot delete account while user holds approved or issued equipment reservations.',
+              409,
+            );
+          }
+
+          store.users.splice(idx, 1);
+          store.otps = store.otps.filter((o) => o.email !== target.email.toLowerCase());
+          store.notifications = store.notifications.filter((n) => n.userId !== target.id);
+          store.auditEvents.unshift({
+            id: `aud-${Date.now().toString(36)}`,
+            action: 'user.deleted',
+            actorId: actor.id,
+            actorName: actor.name,
+            actorEmail: actor.email,
+            targetType: 'user',
+            targetId: target.id,
+            details: `Deleted account for ${target.name} (${target.email}, ${target.department}).`,
+            createdAt: new Date().toISOString(),
+          });
+          saveLocalStore(store);
+          return { ok: true, id: target.id };
+        },
+      );
+    },
+  },
+
+  departments: {
+    async list(): Promise<Department[]> {
+      const data = await requestWithFallback<{ departments: Department[] }>(
+        '/api/departments',
+        { method: 'GET' },
+        () => {
+          const sorted = [...loadLocalStore().departments].sort((a, b) =>
+            a.name.localeCompare(b.name),
+          );
+          return { departments: sorted };
+        },
+      );
+      return data.departments;
+    },
+
+    async create(payload: CreateDepartmentPayload): Promise<Department> {
+      const data = await requestWithFallback<{ department: Department }>(
+        '/api/departments',
+        { method: 'POST', body: JSON.stringify(payload) },
+        () => {
+          const actor = requireLocalAdmin();
+          const cleanName = payload.name.trim().replace(/\s+/g, ' ');
+          const cleanCode = payload.code?.trim()
+            ? payload.code
+                .trim()
+                .toUpperCase()
+                .replace(/[^A-Z0-9-]/g, '')
+                .slice(0, 12)
+            : undefined;
+
+          if (cleanName.length < 2 || cleanName.length > 80) {
+            throw new ApiError('Department name must be between 2 and 80 characters.', 400);
+          }
+
+          const store = loadLocalStore();
+          if (store.departments.some((d) => d.name.toLowerCase() === cleanName.toLowerCase())) {
+            throw new ApiError(`Department "${cleanName}" already exists.`, 409);
+          }
+
+          const department: Department = {
+            id: `dep-${Date.now().toString(36)}`,
+            name: cleanName,
+            ...(cleanCode ? { code: cleanCode } : {}),
+            createdAt: new Date().toISOString(),
+          };
+          store.departments.push(department);
+          store.auditEvents.unshift({
+            id: `aud-${Date.now().toString(36)}`,
+            action: 'department.created',
+            actorId: actor.id,
+            actorName: actor.name,
+            actorEmail: actor.email,
+            targetType: 'department',
+            targetId: department.id,
+            details: `Added department "${department.name}"${department.code ? ` (${department.code})` : ''}.`,
+            createdAt: new Date().toISOString(),
+          });
+          saveLocalStore(store);
+          return { department };
+        },
+      );
+      return data.department;
+    },
+
+    async delete(id: string): Promise<void> {
+      await requestWithFallback<{ ok: boolean; id: string }>(
+        `/api/departments/${encodeURIComponent(id)}`,
+        { method: 'DELETE' },
+        () => {
+          const actor = requireLocalAdmin();
+          const store = loadLocalStore();
+          const idx = store.departments.findIndex((d) => d.id === id);
+          if (idx === -1) throw new ApiError('Department not found.', 404);
+          if (store.departments.length <= 1) {
+            throw new ApiError('At least one hospital department must remain.', 400);
+          }
+
+          const [removed] = store.departments.splice(idx, 1);
+          store.auditEvents.unshift({
+            id: `aud-${Date.now().toString(36)}`,
+            action: 'department.deleted',
+            actorId: actor.id,
+            actorName: actor.name,
+            actorEmail: actor.email,
+            targetType: 'department',
+            targetId: removed.id,
+            details: `Deleted department "${removed.name}".`,
+            createdAt: new Date().toISOString(),
+          });
+          saveLocalStore(store);
+          return { ok: true, id: removed.id };
+        },
+      );
     },
   },
 
@@ -1315,6 +1553,49 @@ export const api = {
         },
       );
       return data.asset;
+    },
+
+    async delete(id: string): Promise<void> {
+      await requestWithFallback<{ ok: boolean; id: string }>(
+        `/api/assets/${encodeURIComponent(id)}`,
+        { method: 'DELETE' },
+        () => {
+          const actor = requireLocalAdmin();
+          const store = loadLocalStore();
+          const idx = store.assets.findIndex((a) => a.id === id);
+          if (idx === -1) throw new ApiError('Asset not found.', 404);
+
+          const asset = store.assets[idx];
+          const hasBlockingBooking = store.bookings.some(
+            (b) =>
+              b.assetId === asset.id &&
+              (b.status === 'Pending approval' ||
+                b.status === 'Approved' ||
+                b.status === 'Issued'),
+          );
+          if (hasBlockingBooking) {
+            throw new ApiError(
+              'Cannot delete asset while it has pending, approved, or issued bookings.',
+              409,
+            );
+          }
+
+          store.assets.splice(idx, 1);
+          store.auditEvents.unshift({
+            id: `aud-${Date.now().toString(36)}`,
+            action: 'asset.deleted',
+            actorId: actor.id,
+            actorName: actor.name,
+            actorEmail: actor.email,
+            targetType: 'asset',
+            targetId: asset.id,
+            details: `Removed asset ${asset.name} (${asset.tag}) from inventory.`,
+            createdAt: new Date().toISOString(),
+          });
+          saveLocalStore(store);
+          return { ok: true, id: asset.id };
+        },
+      );
     },
   },
 

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { CalendarPlus, Plus, Search, Wrench, X } from 'lucide-react';
+import { CalendarPlus, Plus, Search, Trash2, Wrench, X } from 'lucide-react';
 import type {
   Asset,
   AssetCondition,
@@ -18,6 +18,7 @@ interface AssetsProps {
   currentUser: User;
   onCreateAsset: (payload: CreateAssetPayload) => Promise<void>;
   onUpdateAsset: (id: string, patch: { status: AssetStatus }) => Promise<void>;
+  onDeleteAsset: (id: string) => Promise<boolean>;
   onBookAsset: (assetId: string) => void;
 }
 
@@ -27,12 +28,14 @@ export function Assets({
   currentUser,
   onCreateAsset,
   onUpdateAsset,
+  onDeleteAsset,
   onBookAsset,
 }: AssetsProps) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | AssetStatus>('all');
   const [showAddModal, setShowAddModal] = useState(false);
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   // Add modal form state
@@ -116,6 +119,19 @@ export function Assets({
     try {
       const nextStatus: AssetStatus = asset.status === 'Maintenance' ? 'Available' : 'Maintenance';
       await onUpdateAsset(asset.id, { status: nextStatus });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleConfirmDeleteAsset = async (asset: Asset) => {
+    setBusyId(asset.id);
+    try {
+      const deleted = await onDeleteAsset(asset.id);
+      if (deleted) {
+        setConfirmDeleteId(null);
+        setSelectedAssetId(null);
+      }
     } finally {
       setBusyId(null);
     }
@@ -244,7 +260,10 @@ export function Assets({
                     <button
                       type="button"
                       className="af-btn af-btn-secondary af-btn-sm"
-                      onClick={() => setSelectedAssetId(asset.id)}
+                      onClick={() => {
+                        setConfirmDeleteId(null);
+                        setSelectedAssetId(asset.id);
+                      }}
                     >
                       Details
                     </button>
@@ -565,36 +584,87 @@ export function Assets({
               </div>
             </div>
 
-            <div className="af-modal-footer">
-              {isAdmin && (
-                <button
-                  type="button"
-                  className="af-btn af-btn-secondary"
-                  disabled={busyId === selectedAsset.id}
-                  onClick={() => handleToggleMaintenance(selectedAsset)}
+            <div className="af-modal-footer" style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
+              {isAdmin && confirmDeleteId === selectedAsset.id ? (
+                <div
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                  }}
                 >
-                  <Wrench size={15} />
-                  <span>
-                    {selectedAsset.status === 'Maintenance'
-                      ? 'Clear maintenance'
-                      : 'Flag maintenance'}
+                  <span style={{ fontSize: '0.84rem', color: '#fecaca', fontWeight: 600 }}>
+                    Delete {selectedAsset.name} ({selectedAsset.tag}) from inventory?
                   </span>
-                </button>
-              )}
+                  <div className="af-actions-row">
+                    <button
+                      type="button"
+                      className="af-btn af-btn-secondary af-btn-sm"
+                      disabled={busyId === selectedAsset.id}
+                      onClick={() => setConfirmDeleteId(null)}
+                    >
+                      Keep asset
+                    </button>
+                    <button
+                      type="button"
+                      className="af-btn af-btn-danger af-btn-sm"
+                      disabled={busyId === selectedAsset.id}
+                      onClick={() => handleConfirmDeleteAsset(selectedAsset)}
+                    >
+                      <Trash2 size={14} />
+                      <span>{busyId === selectedAsset.id ? 'Deleting...' : 'Confirm delete'}</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="af-actions-row">
+                    {isAdmin && (
+                      <>
+                        <button
+                          type="button"
+                          className="af-btn af-btn-secondary"
+                          disabled={busyId === selectedAsset.id}
+                          onClick={() => handleToggleMaintenance(selectedAsset)}
+                        >
+                          <Wrench size={15} />
+                          <span>
+                            {selectedAsset.status === 'Maintenance'
+                              ? 'Clear maintenance'
+                              : 'Flag maintenance'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="af-btn af-btn-danger"
+                          disabled={busyId === selectedAsset.id}
+                          onClick={() => setConfirmDeleteId(selectedAsset.id)}
+                        >
+                          <Trash2 size={15} />
+                          <span>Delete asset</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
 
-              <button
-                type="button"
-                className="af-btn af-btn-teal"
-                disabled={selectedAsset.status === 'Maintenance'}
-                onClick={() => {
-                  const id = selectedAsset.id;
-                  setSelectedAssetId(null);
-                  onBookAsset(id);
-                }}
-              >
-                <CalendarPlus size={16} />
-                <span>Book this asset</span>
-              </button>
+                  <button
+                    type="button"
+                    className="af-btn af-btn-teal"
+                    disabled={selectedAsset.status === 'Maintenance'}
+                    onClick={() => {
+                      const id = selectedAsset.id;
+                      setSelectedAssetId(null);
+                      onBookAsset(id);
+                    }}
+                  >
+                    <CalendarPlus size={16} />
+                    <span>Book this asset</span>
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
