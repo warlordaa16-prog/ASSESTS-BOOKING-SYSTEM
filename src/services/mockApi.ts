@@ -1,4 +1,6 @@
+import { buildSeedDepartments } from '../data/serviceCatalog';
 import type {
+  ActivateResponse,
   AppNotification,
   Asset,
   AssetStatus,
@@ -12,6 +14,7 @@ import type {
   CreateDepartmentPayload,
   Department,
   InviteUserPayload,
+  InviteUserResponse,
   PortalType,
   RegisterPayload,
   RegisterResponse,
@@ -22,9 +25,12 @@ import type {
 } from '../types';
 
 const API_BASE = (import.meta.env.VITE_API_URL ?? '').trim().replace(/\/+$/, '');
-const STORAGE_KEY = 'lubaga_ops_store_v2';
-const LEGACY_STORAGE_KEYS = ['lubaga_ops_store_v1', 'assetflow_preview_store_v2'];
-const DEV_OTP_CODE = '482910';
+const STORAGE_KEY = 'lubaga_ops_store_v3';
+const LEGACY_STORAGE_KEYS = [
+  'lubaga_ops_store_v2',
+  'lubaga_ops_store_v1',
+  'assetflow_preview_store_v2',
+];
 const CONFIRMED_BOOKING_STATUSES: BookingStatus[] = ['Approved', 'Issued'];
 
 let memorySession: AuthSession | null = null;
@@ -51,11 +57,17 @@ interface LocalStore {
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status = 400) {
+  code?: string;
+  constructor(message: string, status = 400, code?: string) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = code;
   }
+}
+
+function generateOtpCode(): string {
+  return String(100000 + Math.floor(Math.random() * 900000));
 }
 
 function makeInitials(name: string): string {
@@ -130,8 +142,12 @@ function createDefaultLocalAdmin(): LocalUserRecord {
     email: 'ict@support.org',
     password: 'HNITAdmin',
     role: 'admin',
-    department: 'ICT Support',
+    serviceElement: 'Information Management, QA & QI',
+    department: 'ICT Office',
     status: 'Active',
+    emailVerified: true,
+    approvalStatus: 'Approved',
+    registrationSource: 'system',
     avatarInitials: 'IS',
     createdAt: new Date().toISOString(),
   };
@@ -139,7 +155,7 @@ function createDefaultLocalAdmin(): LocalUserRecord {
 
 function createInitialLocalStore(): LocalStore {
   return {
-    departments: [],
+    departments: buildSeedDepartments(),
     users: [createDefaultLocalAdmin()],
     otps: [],
     assets: [],
@@ -160,12 +176,57 @@ function loadLocalStore(): LocalStore {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<LocalStore> | null;
       if (parsed && typeof parsed === 'object') {
+        let changed = false;
+        let depts: Department[] = Array.isArray(parsed.departments) ? parsed.departments : [];
+        if (depts.length === 0 || depts.some((d) => !d.serviceElement)) {
+          const custom = depts.filter((d) => Boolean(d.serviceElement));
+          const seeded = buildSeedDepartments();
+          const keys = new Set(
+            seeded.map((d) => `${d.serviceElement.toLowerCase()}::${d.name.toLowerCase()}`),
+          );
+          for (const item of custom) {
+            const key = `${item.serviceElement.toLowerCase()}::${item.name.toLowerCase()}`;
+            if (!keys.has(key)) {
+              seeded.push(item);
+              keys.add(key);
+            }
+          }
+          depts = seeded;
+          changed = true;
+        }
+
         const usersList =
           Array.isArray(parsed.users) && parsed.users.length > 0
             ? parsed.users
             : [createDefaultLocalAdmin()];
+        for (const u of usersList) {
+          if (u.email.toLowerCase() === 'ict@support.org') {
+            if (!u.serviceElement) {
+              u.serviceElement = 'Information Management, QA & QI';
+              changed = true;
+            }
+            if (u.department === 'ICT Support') {
+              u.department = 'ICT Office';
+              changed = true;
+            }
+          }
+          if (u.emailVerified === undefined) {
+            u.emailVerified = u.status === 'Active';
+            changed = true;
+          }
+          if (!u.approvalStatus) {
+            u.approvalStatus =
+              u.status === 'Active' ? 'Approved' : u.status === 'Inactive' ? 'Rejected' : 'Pending';
+            changed = true;
+          }
+          if (!u.registrationSource) {
+            u.registrationSource = u.role === 'admin' ? 'system' : 'self';
+            changed = true;
+          }
+        }
+
         const normalized: LocalStore = {
-          departments: Array.isArray(parsed.departments) ? parsed.departments : [],
+          departments: depts,
           users: usersList,
           otps: Array.isArray(parsed.otps) ? parsed.otps : [],
           assets: Array.isArray(parsed.assets) ? parsed.assets : [],
@@ -173,7 +234,8 @@ function loadLocalStore(): LocalStore {
           notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
           auditEvents: Array.isArray(parsed.auditEvents) ? parsed.auditEvents : [],
         };
-        const changed =
+        if (
+          changed ||
           !Array.isArray(parsed.departments) ||
           !Array.isArray(parsed.users) ||
           parsed.users.length === 0 ||
@@ -181,8 +243,8 @@ function loadLocalStore(): LocalStore {
           !Array.isArray(parsed.assets) ||
           !Array.isArray(parsed.bookings) ||
           !Array.isArray(parsed.notifications) ||
-          !Array.isArray(parsed.auditEvents);
-        if (changed) {
+          !Array.isArray(parsed.auditEvents)
+        ) {
           saveLocalStore(normalized);
         }
         return normalized;
@@ -376,8 +438,8 @@ async function requestWithFallback<T>(
     });
 
     if (!res.ok) {
-      const errData = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new ApiError(errData.error || `Request failed (${res.status})`, res.status);
+      const errData = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+      throw new ApiError(errData.error || `Request failed (${res.status})`, res.status, errData.code);
     }
 
     const contentType = res.headers.get('content-type') || '';
@@ -434,13 +496,14 @@ export const api = {
           });
           const data = (await res.json().catch(() => ({}))) as {
             error?: string;
+            code?: string;
             token?: string;
             expiresAt?: string;
             user?: User;
             portal?: PortalType;
           };
           if (!res.ok) {
-            throw new ApiError(data.error || 'Unable to sign in.', res.status);
+            throw new ApiError(data.error || 'Unable to sign in.', res.status, data.code);
           }
           if (data.token && data.user && data.expiresAt) {
             memorySession = {
@@ -462,8 +525,26 @@ export const api = {
       if (!user || user.password !== password) {
         throw new ApiError('Invalid work email or password.', 401);
       }
-      if (user.status === 'Pending') {
-        throw new ApiError('Account pending OTP activation. Enter your 6-digit code first.', 403);
+      if (user.emailVerified === false) {
+        throw new ApiError(
+          'Email address not verified yet. Enter the 6-digit verification code sent to your email first.',
+          403,
+          'EMAIL_VERIFICATION_REQUIRED',
+        );
+      }
+      if (user.approvalStatus === 'Rejected') {
+        throw new ApiError(
+          'This registration request was rejected by an administrator.',
+          403,
+          'REGISTRATION_REJECTED',
+        );
+      }
+      if (user.approvalStatus === 'Pending' || user.status === 'Pending') {
+        throw new ApiError(
+          'Your account registration is awaiting administrator approval. You can sign in once an administrator approves it.',
+          403,
+          'ADMIN_APPROVAL_PENDING',
+        );
       }
       if (user.status === 'Inactive') {
         throw new ApiError('This account has been deactivated by an administrator.', 403);
@@ -533,6 +614,8 @@ export const api = {
 
     async setupAdmin(payload: SetupAdminPayload): Promise<AuthSession> {
       const cleanName = payload.name.trim();
+      const cleanServiceElement =
+        payload.serviceElement?.trim() || 'Information Management, QA & QI';
       const cleanDept = payload.department.trim();
       const cleanPhone = normalizePhone(payload.phone);
       const cleanEmail = payload.email.trim().toLowerCase();
@@ -555,6 +638,7 @@ export const api = {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               name: cleanName,
+              serviceElement: cleanServiceElement,
               department: cleanDept,
               ...(cleanPhone ? { phone: cleanPhone } : {}),
               email: cleanEmail,
@@ -598,6 +682,13 @@ export const api = {
       }
 
       const nowIso = new Date().toISOString();
+      const matchedDept = store.departments.find(
+        (d) =>
+          d.name.toLowerCase() === cleanDept.toLowerCase() &&
+          (!payload.serviceElement ||
+            d.serviceElement.toLowerCase() === cleanServiceElement.toLowerCase()),
+      );
+
       const adminUser: LocalUserRecord = {
         id: `usr-${Date.now().toString(36)}`,
         name: cleanName,
@@ -605,16 +696,21 @@ export const api = {
         phone: cleanPhone || undefined,
         password: cleanPass,
         role: 'admin',
-        department: cleanDept,
+        serviceElement: matchedDept?.serviceElement || cleanServiceElement,
+        department: matchedDept?.name || cleanDept,
         status: 'Active',
+        emailVerified: true,
+        approvalStatus: 'Approved',
+        registrationSource: 'system',
         avatarInitials: makeInitials(cleanName),
         createdAt: nowIso,
       };
 
       store.users.push(adminUser);
-      if (!store.departments.some((d) => d.name.toLowerCase() === cleanDept.toLowerCase())) {
+      if (!matchedDept) {
         store.departments.push({
           id: `dep-${Date.now().toString(36)}`,
+          serviceElement: cleanServiceElement,
           name: cleanDept,
           createdAt: nowIso,
         });
@@ -629,7 +725,7 @@ export const api = {
         actorEmail: publicUser.email,
         targetType: 'user',
         targetId: publicUser.id,
-        details: `Initialized primary administrator account for ${publicUser.email} (${cleanDept}).`,
+        details: `Initialized primary administrator account for ${publicUser.email} (${adminUser.department}).`,
         createdAt: nowIso,
       });
       saveLocalStore(store);
@@ -646,12 +742,19 @@ export const api = {
 
     async register(payload: RegisterPayload): Promise<RegisterResponse> {
       const cleanName = payload.name.trim();
+      const cleanServiceElement = payload.serviceElement.trim();
       const cleanDept = payload.department.trim();
       const cleanPhone = normalizePhone(payload.phone);
       const cleanEmail = payload.email.trim().toLowerCase();
-      if (cleanName.length < 2 || cleanDept.length < 2 || !cleanEmail.includes('@') || payload.password.length < 6) {
+      if (
+        cleanName.length < 2 ||
+        cleanServiceElement.length < 2 ||
+        cleanDept.length < 2 ||
+        !cleanEmail.includes('@') ||
+        payload.password.length < 6
+      ) {
         throw new ApiError(
-          'Enter full name, department, valid work email, and a password of at least 6 characters.',
+          'Enter full name, service element, department, valid work email, and a password of at least 6 characters.',
           400,
         );
       }
@@ -665,6 +768,7 @@ export const api = {
           method: 'POST',
           body: JSON.stringify({
             name: cleanName,
+            serviceElement: cleanServiceElement,
             department: cleanDept,
             ...(cleanPhone ? { phone: cleanPhone } : {}),
             email: cleanEmail,
@@ -673,19 +777,36 @@ export const api = {
         },
         () => {
           const store = loadLocalStore();
+          const matchedDept = store.departments.find(
+            (d) =>
+              d.serviceElement.toLowerCase() === cleanServiceElement.toLowerCase() &&
+              d.name.toLowerCase() === cleanDept.toLowerCase(),
+          );
+          if (!matchedDept) {
+            throw new ApiError(
+              'Select a valid Service Element and matching Department from the hospital directory.',
+              400,
+            );
+          }
+
           const existing = store.users.find((u) => u.email.toLowerCase() === cleanEmail);
           if (existing && existing.status === 'Active') {
             throw new ApiError('An active account with this email already exists.', 409);
           }
 
           const nowIso = new Date().toISOString();
+          const otpCode = generateOtpCode();
           let userId: string;
           if (existing) {
             existing.name = cleanName;
-            existing.department = cleanDept;
+            existing.serviceElement = matchedDept.serviceElement;
+            existing.department = matchedDept.name;
             if (cleanPhone) existing.phone = cleanPhone;
             existing.password = payload.password;
             existing.status = 'Pending';
+            existing.emailVerified = false;
+            existing.approvalStatus = 'Pending';
+            existing.registrationSource = 'self';
             existing.avatarInitials = makeInitials(cleanName);
             userId = existing.id;
           } else {
@@ -697,8 +818,12 @@ export const api = {
               phone: cleanPhone || undefined,
               password: payload.password,
               role: 'user',
-              department: cleanDept,
+              serviceElement: matchedDept.serviceElement,
+              department: matchedDept.name,
               status: 'Pending',
+              emailVerified: false,
+              approvalStatus: 'Pending',
+              registrationSource: 'self',
               avatarInitials: makeInitials(cleanName),
               createdAt: nowIso,
             });
@@ -707,8 +832,8 @@ export const api = {
           store.otps = store.otps.filter((o) => o.email !== cleanEmail);
           store.otps.push({
             email: cleanEmail,
-            otp: DEV_OTP_CODE,
-            expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+            otp: otpCode,
+            expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
           });
 
           store.auditEvents.unshift({
@@ -719,102 +844,128 @@ export const api = {
             actorEmail: cleanEmail,
             targetType: 'user',
             targetId: userId,
-            details: `Registered account for ${cleanEmail} (${cleanDept}), awaiting OTP activation.`,
+            details: `Registered account for ${cleanEmail} (${matchedDept.serviceElement} · ${matchedDept.name}), awaiting email verification and admin approval.`,
             createdAt: nowIso,
           });
           saveLocalStore(store);
 
           return {
-            message: 'Verification code generated. Enter 482910 to activate your workspace account.',
+            message:
+              'Verification code generated. Verify your email, then an administrator will approve your account.',
             email: cleanEmail,
-            devOtp: DEV_OTP_CODE,
+            emailSentVia: 'preview',
+            devOtp: otpCode,
           };
         },
       );
     },
 
-    async activate(email: string, otp: string): Promise<AuthSession> {
+    async activate(email: string, otp: string, password?: string): Promise<ActivateResponse> {
       const cleanEmail = email.trim().toLowerCase();
       const cleanOtp = otp.trim();
+      const cleanPass = typeof password === 'string' ? password.trim() : '';
       if (!cleanEmail || !/^\d{6}$/.test(cleanOtp)) {
-        throw new ApiError('Enter a valid 6-digit verification code.', 400);
+        throw new ApiError('Enter a valid email and 6-digit verification code.', 400);
+      }
+      if (cleanPass && cleanPass.length < 6) {
+        throw new ApiError('Password must be at least 6 characters.', 400);
       }
 
-      if (API_BASE) {
-        try {
-          const res = await fetch(`${API_BASE}/api/auth/activate`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email: cleanEmail, otp: cleanOtp }),
-          });
-          const data = (await res.json().catch(() => ({}))) as {
-            error?: string;
-            token?: string;
-            expiresAt?: string;
-            user?: User;
-          };
-          if (!res.ok) {
-            throw new ApiError(data.error || 'OTP activation failed.', res.status);
+      return requestWithFallback<ActivateResponse>(
+        '/api/auth/activate',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            email: cleanEmail,
+            otp: cleanOtp,
+            ...(cleanPass ? { password: cleanPass } : {}),
+          }),
+        },
+        () => {
+          const store = loadLocalStore();
+          const otpEntry = store.otps.find((o) => o.email === cleanEmail);
+          if (!otpEntry) {
+            throw new ApiError('No pending verification code found for this email.', 400);
           }
-          if (data.token && data.user && data.expiresAt) {
-            memorySession = {
-              token: data.token,
-              user: data.user,
-              expiresAt: data.expiresAt,
-              mode: 'api',
-              portal: data.user.role === 'admin' ? 'admin' : 'user',
+          if (Date.parse(otpEntry.expiresAt) <= Date.now()) {
+            store.otps = store.otps.filter((o) => o.email !== cleanEmail);
+            saveLocalStore(store);
+            throw new ApiError(
+              'Verification code expired. Request a new code or register again.',
+              400,
+            );
+          }
+          if (otpEntry.otp !== cleanOtp) {
+            throw new ApiError('Invalid verification code. Please check and try again.', 400);
+          }
+
+          const user = store.users.find((u) => u.email.toLowerCase() === cleanEmail);
+          if (!user) {
+            throw new ApiError('Account not found.', 404);
+          }
+
+          if (cleanPass) {
+            user.password = cleanPass;
+          }
+
+          user.emailVerified = true;
+          store.otps = store.otps.filter((o) => o.email !== cleanEmail);
+          const nowIso = new Date().toISOString();
+
+          if (user.approvalStatus === 'Approved') {
+            user.status = 'Active';
+            const publicUser = stripPassword(user);
+            store.auditEvents.unshift({
+              id: `aud-${Date.now().toString(36)}`,
+              action: 'user.activated',
+              actorId: publicUser.id,
+              actorName: publicUser.name,
+              actorEmail: publicUser.email,
+              targetType: 'user',
+              targetId: publicUser.id,
+              details: `Verified email and activated invited account for ${publicUser.email}.`,
+              createdAt: nowIso,
+            });
+            saveLocalStore(store);
+            return {
+              requiresAdminApproval: false,
+              message: 'Email verified! Your account is now active — sign in below.',
+              user: publicUser,
             };
-            return memorySession;
           }
-        } catch (err) {
-          if (err instanceof ApiError) throw err;
-        }
-      }
 
-      const store = loadLocalStore();
-      const otpEntry = store.otps.find((o) => o.email === cleanEmail);
-      if (!otpEntry) {
-        throw new ApiError('No pending verification code found for this email.', 400);
-      }
-      if (Date.parse(otpEntry.expiresAt) <= Date.now()) {
-        store.otps = store.otps.filter((o) => o.email !== cleanEmail);
-        saveLocalStore(store);
-        throw new ApiError('Verification code expired. Please register again.', 400);
-      }
-      if (otpEntry.otp !== cleanOtp) {
-        throw new ApiError('Invalid verification code. Please check and try again.', 400);
-      }
+          user.status = 'Pending';
+          user.approvalStatus = 'Pending';
+          const publicUser = stripPassword(user);
+          store.notifications.unshift({
+            id: `ntf-${Date.now().toString(36)}`,
+            title: 'New registration awaiting approval',
+            message: `${publicUser.name} (${publicUser.email}, ${publicUser.department}) verified their email and is waiting for administrator approval.`,
+            type: 'system',
+            read: false,
+            createdAt: nowIso,
+          });
+          store.auditEvents.unshift({
+            id: `aud-${Date.now().toString(36)}`,
+            action: 'user.activated',
+            actorId: publicUser.id,
+            actorName: publicUser.name,
+            actorEmail: publicUser.email,
+            targetType: 'user',
+            targetId: publicUser.id,
+            details: `Verified email for ${publicUser.email}; registration now awaits administrator approval.`,
+            createdAt: nowIso,
+          });
+          saveLocalStore(store);
 
-      const user = store.users.find((u) => u.email.toLowerCase() === cleanEmail);
-      if (!user) {
-        throw new ApiError('Account not found.', 404);
-      }
-
-      user.status = 'Active';
-      store.otps = store.otps.filter((o) => o.email !== cleanEmail);
-      const publicUser = stripPassword(user);
-
-      store.auditEvents.unshift({
-        id: `aud-${Date.now().toString(36)}`,
-        action: 'user.activated',
-        actorId: publicUser.id,
-        actorName: publicUser.name,
-        actorEmail: publicUser.email,
-        targetType: 'user',
-        targetId: publicUser.id,
-        details: `Activated workspace access for ${publicUser.email} via 6-digit OTP.`,
-        createdAt: new Date().toISOString(),
-      });
-      saveLocalStore(store);
-
-      memorySession = {
-        token: `local-${Math.random().toString(36).slice(2)}`,
-        user: publicUser,
-        expiresAt: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
-        mode: 'local',
-        portal: publicUser.role === 'admin' ? 'admin' : 'user',
-      };
-      return memorySession;
+          return {
+            requiresAdminApproval: true,
+            message:
+              'Email verified! Your registration now awaits administrator approval before you can sign in.',
+            user: publicUser,
+          };
+        },
+      );
     },
 
     async logout(): Promise<void> {
@@ -850,8 +1001,8 @@ export const api = {
       return Array.isArray(data?.users) ? data.users : [];
     },
 
-    async invite(payload: InviteUserPayload): Promise<User> {
-      const data = await requestWithFallback<{ user: User }>(
+    async invite(payload: InviteUserPayload): Promise<InviteUserResponse> {
+      return requestWithFallback<InviteUserResponse>(
         '/api/users/invite',
         { method: 'POST', body: JSON.stringify(payload) },
         () => {
@@ -860,9 +1011,18 @@ export const api = {
           const cleanEmail = payload.email.trim().toLowerCase();
           const cleanPhone = normalizePhone(payload.phone);
           const cleanPass = typeof payload.password === 'string' ? payload.password.trim() : '';
+          const cleanServiceElement = payload.serviceElement.trim();
           const cleanDept = payload.department.trim();
-          if (cleanName.length < 2 || !cleanEmail.includes('@') || cleanDept.length < 2) {
-            throw new ApiError('Provide full name, valid email, role, and department.', 400);
+          if (
+            cleanName.length < 2 ||
+            !cleanEmail.includes('@') ||
+            cleanServiceElement.length < 2 ||
+            cleanDept.length < 2
+          ) {
+            throw new ApiError(
+              'Provide full name, valid email, role, service element, and department.',
+              400,
+            );
           }
           if (cleanPass && cleanPass.length < 6) {
             throw new ApiError('Initial password must be at least 6 characters.', 400);
@@ -876,6 +1036,20 @@ export const api = {
             throw new ApiError('A team member with that email already exists.', 409);
           }
 
+          const matchedDept = store.departments.find(
+            (d) =>
+              d.serviceElement.toLowerCase() === cleanServiceElement.toLowerCase() &&
+              d.name.toLowerCase() === cleanDept.toLowerCase(),
+          );
+          if (!matchedDept) {
+            throw new ApiError(
+              'Select a valid Service Element and matching Department from the hospital directory.',
+              400,
+            );
+          }
+
+          const nowIso = new Date().toISOString();
+          const otpCode = generateOtpCode();
           const created: LocalUserRecord = {
             id: `usr-${Date.now().toString(36)}`,
             name: cleanName,
@@ -883,12 +1057,22 @@ export const api = {
             phone: cleanPhone || undefined,
             password: cleanPass || `${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`,
             role: payload.role === 'admin' ? 'admin' : 'user',
-            department: cleanDept,
-            status: 'Active',
+            serviceElement: matchedDept.serviceElement,
+            department: matchedDept.name,
+            status: 'Pending',
+            emailVerified: false,
+            approvalStatus: 'Approved',
+            registrationSource: 'invited',
             avatarInitials: makeInitials(cleanName),
-            createdAt: new Date().toISOString(),
+            createdAt: nowIso,
           };
           store.users.push(created);
+          store.otps = store.otps.filter((o) => o.email !== cleanEmail);
+          store.otps.push({
+            email: cleanEmail,
+            otp: otpCode,
+            expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+          });
           store.auditEvents.unshift({
             id: `aud-${Date.now().toString(36)}`,
             action: 'user.invited',
@@ -897,14 +1081,64 @@ export const api = {
             actorEmail: actor.email,
             targetType: 'user',
             targetId: created.id,
-            details: `Invited ${created.name} (${created.email}) as ${created.role} in ${created.department}.`,
-            createdAt: new Date().toISOString(),
+            details: `Invited ${created.name} (${created.email}) as ${created.role} in ${matchedDept.serviceElement} · ${matchedDept.name}; verification email sent.`,
+            createdAt: nowIso,
           });
           saveLocalStore(store);
-          return { user: stripPassword(created) };
+          return {
+            user: stripPassword(created),
+            message: `Invited ${cleanName}. Share verification code ${otpCode} so they can verify their email before signing in.`,
+            emailSentVia: 'preview',
+            devOtp: otpCode,
+          };
         },
       );
-      return data.user;
+    },
+
+    async resendVerification(id: string): Promise<InviteUserResponse> {
+      return requestWithFallback<InviteUserResponse>(
+        `/api/users/${encodeURIComponent(id)}/resend-verification`,
+        { method: 'POST' },
+        () => {
+          const actor = requireLocalAdmin();
+          const store = loadLocalStore();
+          const target = store.users.find((u) => u.id === id);
+          if (!target) throw new ApiError('User account not found.', 404);
+          if (target.emailVerified) {
+            throw new ApiError('This user has already verified their email address.', 400);
+          }
+          if (target.status === 'Inactive' || target.approvalStatus === 'Rejected') {
+            throw new ApiError('Cannot resend verification to an inactive or rejected account.', 400);
+          }
+
+          const otpCode = generateOtpCode();
+          const nowIso = new Date().toISOString();
+          store.otps = store.otps.filter((o) => o.email !== target.email.toLowerCase());
+          store.otps.push({
+            email: target.email.toLowerCase(),
+            otp: otpCode,
+            expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+          });
+          store.auditEvents.unshift({
+            id: `aud-${Date.now().toString(36)}`,
+            action: 'user.verification_resent',
+            actorId: actor.id,
+            actorName: actor.name,
+            actorEmail: actor.email,
+            targetType: 'user',
+            targetId: target.id,
+            details: `Resent email verification code to ${target.email}.`,
+            createdAt: nowIso,
+          });
+          saveLocalStore(store);
+          return {
+            user: stripPassword(target),
+            message: `New verification code ${otpCode} generated for ${target.email}.`,
+            emailSentVia: 'preview',
+            devOtp: otpCode,
+          };
+        },
+      );
     },
 
     async update(id: string, patch: UpdateUserPayload): Promise<User> {
@@ -917,7 +1151,10 @@ export const api = {
           const target = store.users.find((u) => u.id === id);
           if (!target) throw new ApiError('User not found.', 404);
 
-          if (target.id === actor.id && (patch.role === 'user' || patch.status === 'Inactive')) {
+          if (
+            target.id === actor.id &&
+            (patch.role === 'user' || patch.status === 'Inactive' || patch.approvalStatus === 'Rejected')
+          ) {
             throw new ApiError(
               'You cannot demote or deactivate your own active administrator account.',
               400,
@@ -928,7 +1165,10 @@ export const api = {
           const isLastActiveAdmin =
             target.role === 'admin' && target.status === 'Active' && activeAdmins.length <= 1;
 
-          if (isLastActiveAdmin && (patch.role === 'user' || patch.status === 'Inactive')) {
+          if (
+            isLastActiveAdmin &&
+            (patch.role === 'user' || patch.status === 'Inactive' || patch.approvalStatus === 'Rejected')
+          ) {
             throw new ApiError('At least one active administrator is required.', 400);
           }
 
@@ -985,10 +1225,62 @@ export const api = {
             if (target.role !== patch.role) changes.push(`role=${patch.role}`);
             target.role = patch.role;
           }
+
+          if (patch.approvalStatus === 'Approved') {
+            if (target.emailVerified === false) {
+              throw new ApiError(
+                'This user must verify their email address before their registration can be approved.',
+                409,
+              );
+            }
+            if (target.approvalStatus !== 'Approved') changes.push('approvalStatus=Approved');
+            if (target.status !== 'Active') changes.push('status=Active');
+            target.approvalStatus = 'Approved';
+            target.status = 'Active';
+            store.notifications.unshift({
+              id: `ntf-${Date.now().toString(36)}`,
+              userId: target.id,
+              title: 'Account approved',
+              message: `Your Uganda Martyrs Lubaga Hospital account was approved by ${actor.name}.`,
+              type: 'approval',
+              read: false,
+              createdAt: new Date().toISOString(),
+            });
+          } else if (patch.approvalStatus === 'Rejected') {
+            if (target.approvalStatus !== 'Rejected') changes.push('approvalStatus=Rejected');
+            if (target.status !== 'Inactive') changes.push('status=Inactive');
+            target.approvalStatus = 'Rejected';
+            target.status = 'Inactive';
+            store.otps = store.otps.filter((o) => o.email !== target.email.toLowerCase());
+          } else if (patch.approvalStatus === 'Pending') {
+            if (target.approvalStatus !== 'Pending') changes.push('approvalStatus=Pending');
+            target.approvalStatus = 'Pending';
+            target.status = 'Pending';
+          }
+
           if (patch.status) {
+            if (patch.status === 'Active' && target.emailVerified === false) {
+              throw new ApiError(
+                'This user must verify their email address before their account can be activated.',
+                409,
+              );
+            }
+            if (patch.status === 'Active' && target.approvalStatus !== 'Approved') {
+              target.approvalStatus = 'Approved';
+              changes.push('approvalStatus=Approved');
+            }
             if (target.status !== patch.status) changes.push(`status=${patch.status}`);
             target.status = patch.status;
           }
+
+          if (typeof patch.serviceElement === 'string' && patch.serviceElement.trim()) {
+            const cleanSe = patch.serviceElement.trim();
+            if (target.serviceElement !== cleanSe) {
+              target.serviceElement = cleanSe;
+              changes.push(`serviceElement=${cleanSe}`);
+            }
+          }
+
           if (typeof patch.department === 'string') {
             const cleanDept = patch.department.trim();
             if (cleanDept.length < 2) {
@@ -1075,8 +1367,8 @@ export const api = {
         '/api/departments',
         { method: 'GET' },
         () => {
-          const sorted = [...loadLocalStore().departments].sort((a, b) =>
-            a.name.localeCompare(b.name),
+          const sorted = [...loadLocalStore().departments].sort(
+            (a, b) => a.serviceElement.localeCompare(b.serviceElement) || a.name.localeCompare(b.name),
           );
           return { departments: sorted };
         },
@@ -1090,6 +1382,7 @@ export const api = {
         { method: 'POST', body: JSON.stringify(payload) },
         () => {
           const actor = requireLocalAdmin();
+          const cleanServiceElement = payload.serviceElement.trim().replace(/\s+/g, ' ');
           const cleanName = payload.name.trim().replace(/\s+/g, ' ');
           const cleanCode = payload.code?.trim()
             ? payload.code
@@ -1099,17 +1392,30 @@ export const api = {
                 .slice(0, 12)
             : undefined;
 
+          if (cleanServiceElement.length < 2 || cleanServiceElement.length > 80) {
+            throw new ApiError('Service Element must be between 2 and 80 characters.', 400);
+          }
           if (cleanName.length < 2 || cleanName.length > 80) {
             throw new ApiError('Department name must be between 2 and 80 characters.', 400);
           }
 
           const store = loadLocalStore();
-          if (store.departments.some((d) => d.name.toLowerCase() === cleanName.toLowerCase())) {
-            throw new ApiError(`Department "${cleanName}" already exists.`, 409);
+          if (
+            store.departments.some(
+              (d) =>
+                d.serviceElement.toLowerCase() === cleanServiceElement.toLowerCase() &&
+                d.name.toLowerCase() === cleanName.toLowerCase(),
+            )
+          ) {
+            throw new ApiError(
+              `Department "${cleanName}" already exists under "${cleanServiceElement}".`,
+              409,
+            );
           }
 
           const department: Department = {
             id: `dep-${Date.now().toString(36)}`,
+            serviceElement: cleanServiceElement,
             name: cleanName,
             ...(cleanCode ? { code: cleanCode } : {}),
             createdAt: new Date().toISOString(),
@@ -1123,7 +1429,7 @@ export const api = {
             actorEmail: actor.email,
             targetType: 'department',
             targetId: department.id,
-            details: `Added department "${department.name}"${department.code ? ` (${department.code})` : ''}.`,
+            details: `Added department "${department.name}" under ${department.serviceElement}${department.code ? ` (${department.code})` : ''}.`,
             createdAt: new Date().toISOString(),
           });
           saveLocalStore(store);
@@ -1397,6 +1703,11 @@ export const api = {
             return match ? Math.max(max, Number(match[1])) : max;
           }, 1000);
 
+          const requestedDept = payload.department?.trim() || '';
+          const matchedDept = requestedDept
+            ? store.departments.find((d) => d.name.toLowerCase() === requestedDept.toLowerCase())
+            : undefined;
+
           const booking: Booking = {
             id: `BK-${maxBookingNum + 1}`,
             assetId: asset.id,
@@ -1406,7 +1717,7 @@ export const api = {
             requesterName: actor.name,
             requesterEmail: actor.email,
             requesterPhone: actor.phone,
-            department: actor.department,
+            department: matchedDept?.name || actor.department,
             start: payload.start,
             startTime,
             end: payload.end,

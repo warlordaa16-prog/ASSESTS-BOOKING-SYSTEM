@@ -79,6 +79,10 @@ export function SettingsPage({
               <strong className="tabular-nums">{currentUser.phone || 'Not provided'}</strong>
             </div>
             <div className="af-attention-card">
+              <span>Service element</span>
+              <strong>{currentUser.serviceElement || '—'}</strong>
+            </div>
+            <div className="af-attention-card">
               <span>Department</span>
               <strong>{currentUser.department}</strong>
             </div>

@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { AlertTriangle, CalendarPlus, CheckCircle2, Clock, X } from 'lucide-react';
-import type { Asset, Booking, CreateBookingPayload } from '../types';
+import type { Asset, Booking, CreateBookingPayload, Department, User } from '../types';
 import { ApiError } from '../services/mockApi';
 import {
   bookingWindowsOverlap,
@@ -12,6 +12,8 @@ import {
 interface BookingModalProps {
   assets: Asset[];
   bookings: Booking[];
+  departments?: Department[];
+  currentUser?: User;
   initialAssetId?: string;
   onClose: () => void;
   onCreate: (payload: CreateBookingPayload) => Promise<void>;
@@ -20,6 +22,8 @@ interface BookingModalProps {
 export function BookingModal({
   assets,
   bookings,
+  departments = [],
+  currentUser,
   initialAssetId,
   onClose,
   onCreate,
@@ -32,6 +36,9 @@ export function BookingModal({
       ? initialAssetId
       : bookableAssets[0]?.id || '',
   );
+  const [department, setDepartment] = useState(
+    currentUser?.department || departments[0]?.name || '',
+  );
   const [start, setStart] = useState(today);
   const [startTime, setStartTime] = useState('08:00');
   const [end, setEnd] = useState(today);
@@ -40,6 +47,8 @@ export function BookingModal({
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const serviceElements = Array.from(new Set(departments.map((d) => d.serviceElement)));
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -119,6 +128,7 @@ export function BookingModal({
     try {
       await onCreate({
         assetId,
+        department: department.trim() || undefined,
         start,
         startTime,
         end,
@@ -194,6 +204,36 @@ export function BookingModal({
                 )}
               </select>
             </div>
+
+            {departments.length > 0 && (
+              <div className="af-field">
+                <label className="af-label" htmlFor="bk-dept">
+                  Requesting department
+                </label>
+                <select
+                  id="bk-dept"
+                  className="af-select"
+                  value={department}
+                  onChange={(e) => setDepartment(e.target.value)}
+                >
+                  {currentUser?.department &&
+                    !departments.some((d) => d.name === currentUser.department) && (
+                      <option value={currentUser.department}>{currentUser.department}</option>
+                    )}
+                  {serviceElements.map((se) => (
+                    <optgroup key={se} label={se}>
+                      {departments
+                        .filter((d) => d.serviceElement === se)
+                        .map((dep) => (
+                          <option key={dep.id} value={dep.name}>
+                            {dep.name}
+                          </option>
+                        ))}
+                    </optgroup>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div className="af-field">
               <span className="af-label">Shift / time preset</span>

@@ -2,14 +2,22 @@ export type UserRole = 'admin' | 'user';
 
 export type UserStatus = 'Active' | 'Pending' | 'Inactive';
 
+export type ApprovalStatus = 'Pending' | 'Approved' | 'Rejected';
+
+export type RegistrationSource = 'self' | 'invited' | 'system';
+
 export interface User {
   id: string;
   name: string;
   email: string;
   phone?: string;
   role: UserRole;
+  serviceElement?: string;
   department: string;
   status: UserStatus;
+  emailVerified?: boolean;
+  approvalStatus?: ApprovalStatus;
+  registrationSource?: RegistrationSource;
   avatarInitials: string;
   createdAt: string;
 }
@@ -88,6 +96,7 @@ export interface AppNotification {
 
 export interface Department {
   id: string;
+  serviceElement: string;
   name: string;
   code?: string;
   createdAt: string;
@@ -98,6 +107,7 @@ export type AuditAction =
   | 'user.registered'
   | 'user.activated'
   | 'user.invited'
+  | 'user.verification_resent'
   | 'user.updated'
   | 'user.deleted'
   | 'department.created'
@@ -159,6 +169,7 @@ export interface BootstrapStatus {
 
 export interface SetupAdminPayload {
   name: string;
+  serviceElement?: string;
   department: string;
   phone?: string;
   email: string;
@@ -167,6 +178,7 @@ export interface SetupAdminPayload {
 
 export interface RegisterPayload {
   name: string;
+  serviceElement: string;
   department: string;
   phone?: string;
   email: string;
@@ -176,11 +188,21 @@ export interface RegisterPayload {
 export interface RegisterResponse {
   message: string;
   email: string;
+  emailSentVia?: 'smtp' | 'preview';
   devOtp?: string;
+}
+
+export interface ActivateResponse {
+  message: string;
+  requiresAdminApproval: boolean;
+  user: User;
+  token?: string;
+  expiresAt?: string;
 }
 
 export interface CreateBookingPayload {
   assetId: string;
+  department?: string;
   start: string;
   startTime?: string;
   end: string;
@@ -207,7 +229,15 @@ export interface InviteUserPayload {
   phone?: string;
   password?: string;
   role: UserRole;
+  serviceElement: string;
   department: string;
+}
+
+export interface InviteUserResponse {
+  user: User;
+  message: string;
+  emailSentVia: 'smtp' | 'preview';
+  devOtp?: string;
 }
 
 export interface UpdateUserPayload {
@@ -215,12 +245,15 @@ export interface UpdateUserPayload {
   email?: string;
   phone?: string;
   password?: string;
+  serviceElement?: string;
   department?: string;
   role?: UserRole;
   status?: UserStatus;
+  approvalStatus?: ApprovalStatus;
 }
 
 export interface CreateDepartmentPayload {
+  serviceElement: string;
   name: string;
   code?: string;
 }

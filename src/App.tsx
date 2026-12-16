@@ -56,6 +56,7 @@ import type {
   CreateDepartmentPayload,
   Department,
   InviteUserPayload,
+  InviteUserResponse,
   UpdateUserPayload,
   User,
 } from './types';
@@ -301,10 +302,18 @@ export default function App() {
     }
   };
 
-  const handleInviteUser = async (payload: InviteUserPayload) => {
-    const invited = await api.users.invite(payload);
-    pushToast(`Invited ${invited.name} to Uganda Martyrs Lubaga Hospital.`);
+  const handleInviteUser = async (payload: InviteUserPayload): Promise<InviteUserResponse> => {
+    const res = await api.users.invite(payload);
+    pushToast(res.message);
     if (session) await loadWorkspaceData(session.user);
+    return res;
+  };
+
+  const handleResendVerification = async (id: string): Promise<InviteUserResponse> => {
+    const res = await api.users.resendVerification(id);
+    pushToast(res.message);
+    if (session) await loadWorkspaceData(session.user);
+    return res;
   };
 
   const handleUpdateUser = async (id: string, patch: UpdateUserPayload): Promise<boolean> => {
@@ -421,6 +430,9 @@ export default function App() {
   const pendingCount = (
     isAdminPortal ? bookings : bookings.filter((b) => b.requesterId === currentUser.id)
   ).filter((b) => b.status === 'Pending approval').length;
+  const pendingRegistrationsCount = isAdminPortal
+    ? users.filter((u) => u.status === 'Pending' || u.approvalStatus === 'Pending').length
+    : 0;
   const unreadNotifCount = notifications.filter((n) => !n.read).length;
 
   return (
@@ -507,6 +519,9 @@ export default function App() {
                     <Users size={17} />
                     <span>People & access</span>
                   </span>
+                  {pendingRegistrationsCount > 0 && (
+                    <span className="af-nav-badge">{pendingRegistrationsCount}</span>
+                  )}
                 </button>
 
                 <button
@@ -853,6 +868,7 @@ export default function App() {
                   departments={departments}
                   currentUser={currentUser}
                   onInviteUser={handleInviteUser}
+                  onResendVerification={handleResendVerification}
                   onUpdateUser={handleUpdateUser}
                   onDeleteUser={handleDeleteUser}
                   onCreateDepartment={handleCreateDepartment}
@@ -957,6 +973,8 @@ export default function App() {
         <BookingModal
           assets={assets}
           bookings={bookings}
+          departments={departments}
+          currentUser={currentUser}
           initialAssetId={bookingModalAssetId}
           onClose={() => setShowBookingModal(false)}
           onCreate={handleCreateBooking}

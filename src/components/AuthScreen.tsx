@@ -7,6 +7,7 @@ import {
   EyeOff,
   Info,
   KeyRound,
+  Layers,
   Lock,
   Mail,
   Moon,
@@ -37,14 +38,17 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [name, setName] = useState('');
+  const [serviceElement, setServiceElement] = useState('');
   const [department, setDepartment] = useState('');
   const [departments, setDepartments] = useState<Department[]>([]);
   const [bootstrapStatus, setBootstrapStatus] = useState<BootstrapStatus | null>(null);
   const [otpEmail, setOtpEmail] = useState('');
   const [otpCode, setOtpCode] = useState('');
+  const [otpPassword, setOtpPassword] = useState('');
   const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -62,6 +66,8 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       setBootstrapStatus(safeStatus);
       setDepartments(safeList);
       if (safeList.length > 0) {
+        const firstElement = safeList[0].serviceElement;
+        setServiceElement((prev) => prev || firstElement);
         setDepartment((prev) => prev || safeList[0].name);
       }
     });
@@ -69,6 +75,17 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       active = false;
     };
   }, []);
+
+  const serviceElements = Array.from(new Set(departments.map((d) => d.serviceElement)));
+  const departmentsForElement = serviceElement
+    ? departments.filter((d) => d.serviceElement === serviceElement)
+    : departments;
+
+  const handleServiceElementChange = (nextElement: string) => {
+    setServiceElement(nextElement);
+    const matches = departments.filter((d) => d.serviceElement === nextElement);
+    setDepartment(matches[0]?.name || '');
+  };
 
   const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
   const trimmedPhone = phone.trim();
@@ -90,6 +107,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
     setPortal(nextPortal);
     setTab('login');
     setError(null);
+    setErrorCode(null);
     setSuccessMsg(null);
     setPassword('');
     if (nextPortal === 'admin') {
@@ -97,9 +115,20 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
     }
   };
 
+  const openOtpTab = (prefillEmail?: string) => {
+    setPortal('user');
+    setTab('otp');
+    setError(null);
+    setErrorCode(null);
+    setSuccessMsg(null);
+    if (prefillEmail) setOtpEmail(prefillEmail.trim());
+    else if (email.trim()) setOtpEmail(email.trim());
+  };
+
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    setErrorCode(null);
     setSuccessMsg(null);
     if (portal === 'user' && !phoneValid) {
       setError('Enter a valid contact phone number (at least 7 digits).');
@@ -115,7 +144,12 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       );
       onAuthenticated(session);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Unable to sign in right now.');
+      if (err instanceof ApiError) {
+        setError(err.message);
+        setErrorCode(err.code || null);
+      } else {
+        setError('Unable to sign in right now.');
+      }
     } finally {
       setLoading(false);
     }
@@ -124,6 +158,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const handleSetupAdmin = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    setErrorCode(null);
     setSuccessMsg(null);
     if (name.trim().length < 2 || department.trim().length < 2) {
       setError('Enter your full name and primary department or unit.');
@@ -141,6 +176,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
     try {
       const session = await api.auth.setupAdmin({
         name: name.trim(),
+        serviceElement: serviceElement.trim() || undefined,
         department: department.trim(),
         phone: trimmedPhone || undefined,
         email: email.trim(),
@@ -157,9 +193,10 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const handleRegister = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    setErrorCode(null);
     setSuccessMsg(null);
-    if (name.trim().length < 2 || department.trim().length < 2) {
-      setError('Enter your full name and hospital department or ward.');
+    if (name.trim().length < 2 || serviceElement.trim().length < 2 || department.trim().length < 2) {
+      setError('Enter your full name, service element, and hospital department.');
       return;
     }
     if (!phoneValid) {
@@ -174,6 +211,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
     try {
       const res = await api.auth.register({
         name,
+        serviceElement,
         department,
         phone: phone.trim(),
         email,
@@ -182,6 +220,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       setOtpEmail(res.email);
       setDevOtpHint(res.devOtp ?? null);
       setOtpCode(res.devOtp ?? '');
+      setOtpPassword('');
       setTab('otp');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Registration failed.');
@@ -193,23 +232,21 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const handleActivate = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    setErrorCode(null);
     setLoading(true);
     try {
-      const activatedEmail = otpEmail || email;
-      await api.auth.activate(activatedEmail, otpCode);
-      // Log out the temporary activation token so the newly verified user signs in explicitly
-      await api.auth.logout();
+      const activatedEmail = (otpEmail || email).trim();
+      const res = await api.auth.activate(activatedEmail, otpCode, otpPassword.trim() || undefined);
       setPortal('user');
       setTab('login');
       setEmail(activatedEmail);
       setPassword('');
       setDevOtpHint(null);
       setOtpCode('');
-      setSuccessMsg(
-        `Account activated for ${activatedEmail}. Enter your password below to sign in to the User Portal.`,
-      );
+      setOtpPassword('');
+      setSuccessMsg(res.message);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Activation failed.');
+      setError(err instanceof ApiError ? err.message : 'Email verification failed.');
     } finally {
       setLoading(false);
     }
@@ -305,7 +342,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
 
           <h2 style={{ fontSize: '1.35rem', fontWeight: 700, marginTop: 2 }}>
             {tab === 'otp'
-              ? 'Verify staff account'
+              ? 'Verify email address'
               : isFirstAdminSetup
                 ? 'Set up primary administrator'
                 : tab === 'register'
@@ -317,14 +354,14 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
 
           <p className="af-cell-sub" style={{ fontSize: '0.85rem', marginTop: 0 }}>
             {tab === 'otp'
-              ? `Enter the 6-digit activation code sent for ${otpEmail || email}.`
+              ? `Enter the 6-digit verification code emailed to ${otpEmail || email || 'your work email'}.`
               : isFirstAdminSetup
-                ? 'The system is ready for use. Create the first administrator account to set up departments, inventory, and staff access.'
+                ? 'Create the primary administrator account to set up departments, inventory, and approve staff access.'
                 : tab === 'register'
-                  ? 'Create a staff account to request equipment and track your bookings.'
+                  ? 'Select your hospital Service Element and Department. Accounts require email verification and administrator approval.'
                   : portal === 'admin'
-                    ? 'Sign in with an administrator account to approve requests, manage inventory, and export reports.'
-                    : 'Sign in with your staff account to reserve equipment and manage your loans.'}
+                    ? 'Sign in with an administrator account to approve registrations, manage inventory, and export reports.'
+                    : 'Sign in with your verified and approved staff account to reserve equipment.'}
           </p>
         </div>
 
@@ -355,6 +392,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
               onClick={() => {
                 setTab('login');
                 setError(null);
+                setErrorCode(null);
               }}
             >
               Sign in
@@ -367,6 +405,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
               onClick={() => {
                 setTab('register');
                 setError(null);
+                setErrorCode(null);
                 setSuccessMsg(null);
                 setEmail('');
                 setPhone('');
@@ -387,7 +426,20 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
 
         {error && (
           <div className="af-alert af-alert-error" role="alert">
-            <span>{error}</span>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <span>{error}</span>
+              {errorCode === 'EMAIL_VERIFICATION_REQUIRED' && (
+                <div>
+                  <button
+                    type="button"
+                    className="af-inline-action"
+                    onClick={() => openOtpTab(email)}
+                  >
+                    Enter 6-digit email verification code →
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -427,7 +479,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                   className="af-input"
                   value={department}
                   onChange={(e) => setDepartment(e.target.value)}
-                  placeholder="e.g. Biomedical & Operations"
+                  placeholder="e.g. ICT Office"
                   required
                 />
               </div>
@@ -523,110 +575,125 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
         )}
 
         {!isFirstAdminSetup && tab === 'login' && (
-          <form className="af-auth-form" onSubmit={handleLogin}>
-            <div className="af-field">
-              <label className="af-label" htmlFor="login-email">
-                {portal === 'admin' ? 'Administrator email' : 'Staff work email'}
-              </label>
-              <div className={`af-input-shell ${emailValid ? 'valid' : ''}`}>
-                <span className="af-input-leading">
-                  <Mail size={16} />
-                </span>
-                <input
-                  id="login-email"
-                  type="email"
-                  className="af-input"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder={
-                    portal === 'admin' ? 'ict@support.org' : 'staff@lubagahospital.org'
-                  }
-                  required
-                />
-                {emailValid && (
-                  <span className="af-input-trailing">
-                    <span className="af-valid-check" aria-label="Valid email">
-                      <Check size={13} strokeWidth={3} />
-                    </span>
-                  </span>
-                )}
-              </div>
-            </div>
-
-            {portal === 'user' && (
+          <>
+            <form className="af-auth-form" onSubmit={handleLogin}>
               <div className="af-field">
-                <label className="af-label" htmlFor="login-phone">
-                  Phone number
+                <label className="af-label" htmlFor="login-email">
+                  {portal === 'admin' ? 'Administrator email' : 'Staff work email'}
                 </label>
-                <div className={`af-input-shell ${phoneValid ? 'valid' : ''}`}>
+                <div className={`af-input-shell ${emailValid ? 'valid' : ''}`}>
                   <span className="af-input-leading">
-                    <Phone size={16} />
+                    <Mail size={16} />
                   </span>
                   <input
-                    id="login-phone"
-                    type="tel"
+                    id="login-email"
+                    type="email"
                     className="af-input"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="+256 7XX XXX XXX"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder={
+                      portal === 'admin' ? 'ict@support.org' : 'staff@lubagahospital.org'
+                    }
                     required
                   />
-                  {phoneValid && (
+                  {emailValid && (
                     <span className="af-input-trailing">
-                      <span className="af-valid-check" aria-label="Valid phone number">
+                      <span className="af-valid-check" aria-label="Valid email">
                         <Check size={13} strokeWidth={3} />
                       </span>
                     </span>
                   )}
                 </div>
               </div>
-            )}
 
-            <div className="af-field">
-              <label className="af-label" htmlFor="login-password">
-                Password
-              </label>
+              {portal === 'user' && (
+                <div className="af-field">
+                  <label className="af-label" htmlFor="login-phone">
+                    Phone number
+                  </label>
+                  <div className={`af-input-shell ${phoneValid ? 'valid' : ''}`}>
+                    <span className="af-input-leading">
+                      <Phone size={16} />
+                    </span>
+                    <input
+                      id="login-phone"
+                      type="tel"
+                      className="af-input"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="+256 7XX XXX XXX"
+                      required
+                    />
+                    {phoneValid && (
+                      <span className="af-input-trailing">
+                        <span className="af-valid-check" aria-label="Valid phone number">
+                          <Check size={13} strokeWidth={3} />
+                        </span>
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
 
-              <div className={`af-input-shell ${passwordValid ? 'valid' : ''}`}>
-                <span className="af-input-leading">
-                  <Lock size={16} />
-                </span>
-                <input
-                  id="login-password"
-                  type={showPassword ? 'text' : 'password'}
-                  className="af-input"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Min. 6 characters"
-                  required
-                />
-                <span className="af-input-trailing">
-                  <button
-                    type="button"
-                    className="af-eye-btn"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  >
-                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                  </button>
-                </span>
+              <div className="af-field">
+                <label className="af-label" htmlFor="login-password">
+                  Password
+                </label>
+
+                <div className={`af-input-shell ${passwordValid ? 'valid' : ''}`}>
+                  <span className="af-input-leading">
+                    <Lock size={16} />
+                  </span>
+                  <input
+                    id="login-password"
+                    type={showPassword ? 'text' : 'password'}
+                    className="af-input"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Min. 6 characters"
+                    required
+                  />
+                  <span className="af-input-trailing">
+                    <button
+                      type="button"
+                      className="af-eye-btn"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    >
+                      {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+                  </span>
+                </div>
               </div>
-            </div>
 
-            <div className="af-submit-well">
-              <button
-                type="submit"
-                className={`af-submit-pill ${loginReady ? 'ready' : ''}`}
-                disabled={loading}
-              >
-                {loading
-                  ? 'Signing in...'
-                  : portal === 'admin'
-                    ? 'Sign in to Admin Portal'
-                    : 'Sign in to User Portal'}
-              </button>
-            </div>
-          </form>
+              <div className="af-submit-well">
+                <button
+                  type="submit"
+                  className={`af-submit-pill ${loginReady ? 'ready' : ''}`}
+                  disabled={loading}
+                >
+                  {loading
+                    ? 'Signing in...'
+                    : portal === 'admin'
+                      ? 'Sign in to Admin Portal'
+                      : 'Sign in to User Portal'}
+                </button>
+              </div>
+            </form>
+
+            {portal === 'user' && (
+              <div className="af-auth-footer-link">
+                Invited by an admin or verifying your email?{' '}
+                <button
+                  type="button"
+                  className="af-inline-action"
+                  onClick={() => openOtpTab(email)}
+                >
+                  Enter verification code
+                </button>
+              </div>
+            )}
+          </>
         )}
 
         {portal === 'user' && tab === 'register' && (
@@ -648,37 +715,58 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
               </div>
 
               <div className="af-field">
-                <label className="af-label" htmlFor="reg-dept">
-                  Department / Ward
+                <label className="af-label" htmlFor="reg-service-element">
+                  Service element
                 </label>
-                {departments.length > 0 ? (
+                <div className={`af-input-shell ${serviceElement ? 'valid' : ''}`}>
+                  <span className="af-input-leading">
+                    <Layers size={16} />
+                  </span>
                   <select
-                    id="reg-dept"
-                    className="af-select"
-                    value={department}
-                    onChange={(e) => setDepartment(e.target.value)}
+                    id="reg-service-element"
+                    className="af-input"
+                    value={serviceElement}
+                    onChange={(e) => handleServiceElementChange(e.target.value)}
                     required
                   >
                     <option value="" disabled>
-                      Select hospital department...
+                      Select service element...
                     </option>
-                    {departments.map((dep) => (
+                    {serviceElements.map((se) => (
+                      <option key={se} value={se}>
+                        {se}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="af-field">
+                <label className="af-label" htmlFor="reg-dept">
+                  Department
+                </label>
+                <div className={`af-input-shell ${department ? 'valid' : ''}`}>
+                  <span className="af-input-leading">
+                    <Building2 size={16} />
+                  </span>
+                  <select
+                    id="reg-dept"
+                    className="af-input"
+                    value={department}
+                    onChange={(e) => setDepartment(e.target.value)}
+                    disabled={departmentsForElement.length === 0}
+                    required
+                  >
+                    <option value="" disabled>
+                      Select department...
+                    </option>
+                    {departmentsForElement.map((dep) => (
                       <option key={dep.id} value={dep.name}>
                         {dep.name}
                       </option>
                     ))}
                   </select>
-                ) : (
-                  <input
-                    id="reg-dept"
-                    type="text"
-                    className="af-input"
-                    value={department}
-                    onChange={(e) => setDepartment(e.target.value)}
-                    placeholder="e.g. Pediatrics or Diagnostics"
-                    required
-                  />
-                )}
+                </div>
               </div>
 
               <div className="af-field">
@@ -752,6 +840,14 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                 </div>
               </div>
 
+              <div className="af-alert af-alert-info">
+                <Info size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+                <span>
+                  After verifying your email, a hospital administrator will approve your registration
+                  before you can sign in.
+                </span>
+              </div>
+
               <div className="af-submit-well">
                 <button
                   type="submit"
@@ -760,13 +856,14 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                     passwordValid &&
                     phoneValid &&
                     name.trim().length >= 2 &&
+                    serviceElement.trim().length >= 2 &&
                     department.trim().length >= 2
                       ? 'ready'
                       : ''
                   }`}
                   disabled={loading}
                 >
-                  {loading ? 'Sending code...' : 'Create account'}
+                  {loading ? 'Sending verification email...' : 'Create account'}
                 </button>
               </div>
             </form>
@@ -779,6 +876,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                 onClick={() => {
                   setTab('login');
                   setError(null);
+                  setErrorCode(null);
                 }}
               >
                 Sign in
@@ -793,14 +891,35 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
               <div className="af-alert af-alert-info">
                 <KeyRound size={16} style={{ flexShrink: 0, marginTop: 2 }} />
                 <span>
-                  Verification OTP code: <strong className="tabular-nums">{devOtpHint}</strong>
+                  Verification code (preview mode):{' '}
+                  <strong className="tabular-nums">{devOtpHint}</strong>
                 </span>
               </div>
             )}
 
             <div className="af-field">
+              <label className="af-label" htmlFor="otp-email">
+                Work email
+              </label>
+              <div className="af-input-shell">
+                <span className="af-input-leading">
+                  <Mail size={16} />
+                </span>
+                <input
+                  id="otp-email"
+                  type="email"
+                  className="af-input"
+                  value={otpEmail}
+                  onChange={(e) => setOtpEmail(e.target.value)}
+                  placeholder="staff@lubagahospital.org"
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="af-field">
               <label className="af-label" htmlFor="otp-code">
-                6-digit verification code
+                6-digit email verification code
               </label>
               <input
                 id="otp-code"
@@ -810,18 +929,50 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                 className="af-input af-otp-input tabular-nums"
                 value={otpCode}
                 onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                placeholder="482910"
+                placeholder="123456"
                 required
               />
+            </div>
+
+            <div className="af-field">
+              <label className="af-label" htmlFor="otp-password">
+                Set / confirm password (optional for invited users)
+              </label>
+              <div className="af-input-shell">
+                <span className="af-input-leading">
+                  <Lock size={16} />
+                </span>
+                <input
+                  id="otp-password"
+                  type={showPassword ? 'text' : 'password'}
+                  className="af-input"
+                  value={otpPassword}
+                  onChange={(e) => setOtpPassword(e.target.value)}
+                  placeholder="Min. 6 characters (if setting new password)"
+                  minLength={6}
+                />
+                <span className="af-input-trailing">
+                  <button
+                    type="button"
+                    className="af-eye-btn"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </span>
+              </div>
             </div>
 
             <div className="af-submit-well">
               <button
                 type="submit"
-                className={`af-submit-pill ${otpCode.length === 6 ? 'ready' : ''}`}
+                className={`af-submit-pill ${
+                  otpCode.length === 6 && otpEmail.includes('@') ? 'ready' : ''
+                }`}
                 disabled={loading}
               >
-                {loading ? 'Activating...' : 'Verify & continue to sign in'}
+                {loading ? 'Verifying...' : 'Verify email & continue'}
               </button>
             </div>
 
@@ -829,11 +980,12 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
               type="button"
               className="af-btn af-btn-ghost"
               onClick={() => {
-                setTab('register');
+                setTab('login');
                 setError(null);
+                setErrorCode(null);
               }}
             >
-              Back to registration
+              Back to sign in
             </button>
           </form>
         )}

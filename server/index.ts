@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import nodemailer from 'nodemailer';
 
 // ---------------------------------------------------------------------------
 // Manual .env loader (no external dotenv dependency required)
@@ -40,6 +41,8 @@ loadEnvFile();
 // ---------------------------------------------------------------------------
 export type UserRole = 'admin' | 'user';
 export type UserStatus = 'Active' | 'Pending' | 'Inactive';
+export type ApprovalStatus = 'Pending' | 'Approved' | 'Rejected';
+export type RegistrationSource = 'self' | 'invited' | 'system';
 export type AssetStatus = 'Available' | 'Reserved' | 'In use' | 'Maintenance';
 export type AssetCondition = 'Excellent' | 'Good' | 'Fair';
 export type AssetIcon =
@@ -65,8 +68,12 @@ export interface StoredUser {
   phone?: string;
   passwordHash: string;
   role: UserRole;
+  serviceElement?: string;
   department: string;
   status: UserStatus;
+  emailVerified?: boolean;
+  approvalStatus?: ApprovalStatus;
+  registrationSource?: RegistrationSource;
   avatarInitials: string;
   createdAt: string;
 }
@@ -141,6 +148,7 @@ export interface NotificationRecord {
 
 export interface DepartmentRecord {
   id: string;
+  serviceElement: string;
   name: string;
   code?: string;
   createdAt: string;
@@ -153,6 +161,7 @@ export interface AuditEventRecord {
     | 'user.registered'
     | 'user.activated'
     | 'user.invited'
+    | 'user.verification_resent'
     | 'user.updated'
     | 'user.deleted'
     | 'department.created'
@@ -190,10 +199,246 @@ interface AuthenticatedRequest extends Request {
 // ---------------------------------------------------------------------------
 // Security & Date Helpers
 // ---------------------------------------------------------------------------
-const DEV_OTP_CODE = '482910';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const OTP_TTL_MS = 15 * 60 * 1000;
+const OTP_TTL_MS = 30 * 60 * 1000;
+const INVITE_OTP_TTL_MS = 24 * 60 * 60 * 1000;
 const CONFIRMED_BOOKING_STATUSES: BookingStatus[] = ['Approved', 'Issued'];
+
+const SERVICE_ELEMENTS_AND_DEPARTMENTS: ReadonlyArray<{
+  serviceElement: string;
+  departments: ReadonlyArray<string>;
+}> = [
+  {
+    serviceElement: 'Leadership and Management',
+    departments: [
+      'Finance',
+      "MD's Office",
+      "ED's Office",
+      "PNO's Office",
+      'Student Coordinators Office',
+      'Research',
+      'Internal Auditor',
+      'Pastoral',
+    ],
+  },
+  {
+    serviceElement: 'Human Resource',
+    departments: ['HR Office', 'St Kizito Day Care'],
+  },
+  {
+    serviceElement: 'Administrative Support',
+    departments: [
+      "Hospital Admin's Office",
+      'Procurement',
+      'Central Store',
+      'Transport',
+      'Internal Security Office',
+      'Records Office',
+    ],
+  },
+  {
+    serviceElement: 'Access to Care and Patients Rights',
+    departments: ['Access to Care and Patients Rights'],
+  },
+  {
+    serviceElement: 'Risk Management',
+    departments: ['Risk Management'],
+  },
+  {
+    serviceElement: 'Resuscitation',
+    departments: ['Resuscitation'],
+  },
+  {
+    serviceElement: 'Information Management, QA & QI',
+    departments: ['ICT Office', 'Quality Assurance'],
+  },
+  {
+    serviceElement: 'Infection Prevention and Control',
+    departments: ['Infection Prevention and Control'],
+  },
+  {
+    serviceElement: 'Inpatient Care',
+    departments: [
+      'Medical Care',
+      'Surgical Care',
+      'Paediatric Care',
+      'Obstetrics and Maternity Care',
+      'IPD Specialist Center',
+      'ICU',
+    ],
+  },
+  {
+    serviceElement: 'Ambulatory Care',
+    departments: [
+      'Medical OPD',
+      'Specialist Center OPD',
+      'Public Health Dept',
+      'Emergency Care',
+      'Dialysis',
+      'Eye Clinic',
+      'Dental Clinic',
+    ],
+  },
+  {
+    serviceElement: 'Operating Theatre and Anaesthetic Care',
+    departments: [
+      'General Operating Theatre',
+      'Transplant Theatre',
+      'Specialist Center Theatre',
+    ],
+  },
+  {
+    serviceElement: 'Laboratory',
+    departments: ['Laboratory'],
+  },
+  {
+    serviceElement: 'Radiology and Diagnostic Imaging',
+    departments: ['Radiology and Diagnostic Imaging'],
+  },
+  {
+    serviceElement: 'Pharmacy',
+    departments: [
+      'Main Pharmacy',
+      'Maternity Pharmacy',
+      'IPD Pharmacy',
+      'OPD Pharmacy',
+      'PHD Pharmacy',
+      'Specialist Center Pharmacy',
+    ],
+  },
+  {
+    serviceElement: 'Therapeutic Support',
+    departments: ['Physiotherapy', 'Social Worker', 'Psychiatry', 'Others'],
+  },
+  {
+    serviceElement: 'Central Sterile Supply Department',
+    departments: ['CSSD'],
+  },
+  {
+    serviceElement: 'Food Service',
+    departments: ['Food Service'],
+  },
+  {
+    serviceElement: 'Linen Management',
+    departments: ['Linen Management'],
+  },
+  {
+    serviceElement: 'House Keeping',
+    departments: ['House Keeping'],
+  },
+  {
+    serviceElement: 'Maintenance',
+    departments: [
+      'Plumbing',
+      'Electrical',
+      'Estates/Building',
+      'Carpentry',
+      'Waste Collection',
+    ],
+  },
+  {
+    serviceElement: 'Medical Equipment Management',
+    departments: ['Medical Equipment Management'],
+  },
+];
+
+function buildSeedDepartments(): DepartmentRecord[] {
+  const nowIso = '2026-01-01T00:00:00.000Z';
+  const result: DepartmentRecord[] = [];
+  let idx = 1;
+  for (const group of SERVICE_ELEMENTS_AND_DEPARTMENTS) {
+    for (const name of group.departments) {
+      result.push({
+        id: `dep-${String(idx).padStart(3, '0')}`,
+        serviceElement: group.serviceElement,
+        name,
+        createdAt: nowIso,
+      });
+      idx += 1;
+    }
+  }
+  return result;
+}
+
+function escapeHtmlText(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+async function sendVerificationEmail(params: {
+  to: string;
+  name: string;
+  otp: string;
+  kind: 'invite' | 'register';
+}): Promise<{ sentVia: 'smtp' | 'preview'; devOtp?: string }> {
+  const smtpHost = process.env.SMTP_HOST?.trim();
+  const smtpPort = Number(process.env.SMTP_PORT || 587);
+  const smtpUser = process.env.SMTP_USER?.trim();
+  const smtpPass = process.env.SMTP_PASS?.trim();
+  const smtpFrom = process.env.SMTP_FROM?.trim() || smtpUser || 'no-reply@lubagahospital.org';
+
+  if (smtpHost && smtpUser && smtpPass) {
+    const transporter = nodemailer.createTransport({
+      host: smtpHost,
+      port: smtpPort,
+      secure: smtpPort === 465,
+      auth: {
+        user: smtpUser,
+        pass: smtpPass,
+      },
+    });
+
+    const subject =
+      params.kind === 'invite'
+        ? 'Uganda Martyrs Lubaga Hospital — Verify your invited account'
+        : 'Uganda Martyrs Lubaga Hospital — Verify your email address';
+
+    const intro =
+      params.kind === 'invite'
+        ? `Hello ${params.name}, you have been invited to the Uganda Martyrs Lubaga Hospital Operations Portal.`
+        : `Hello ${params.name}, thank you for creating an account on the Uganda Martyrs Lubaga Hospital Operations Portal.`;
+
+    const nextStep =
+      params.kind === 'invite'
+        ? 'Open the User Portal and click "Verify email code" to verify your email and activate your account.'
+        : 'Enter this 6-digit code to verify your email address. An administrator will then approve your registration before sign-in.';
+
+    const text = `${intro}\n\nYour 6-digit verification code is: ${params.otp}\n\n${nextStep}\n`;
+    const html = `
+      <div style="font-family: Arial, sans-serif; color: #0f172a; line-height: 1.5; max-width: 520px;">
+        <h2 style="margin-bottom: 8px;">Uganda Martyrs Lubaga Hospital</h2>
+        <p>${escapeHtmlText(intro)}</p>
+        <p style="font-size: 14px; color: #475569;">Your 6-digit verification code:</p>
+        <div style="font-size: 28px; font-weight: 700; letter-spacing: 6px; padding: 14px 18px; background: #f1f5f9; border-radius: 10px; display: inline-block; margin: 8px 0;">
+          ${escapeHtmlText(params.otp)}
+        </div>
+        <p>${escapeHtmlText(nextStep)}</p>
+      </div>
+    `;
+
+    try {
+      await transporter.sendMail({
+        from: smtpFrom,
+        to: params.to,
+        subject,
+        text,
+        html,
+      });
+      return { sentVia: 'smtp' };
+    } catch (err) {
+      console.warn('SMTP email dispatch failed, falling back to preview mode:', err);
+    }
+  }
+
+  return {
+    sentVia: 'preview',
+    devOtp: params.otp,
+  };
+}
 
 function isValidTimeStr(value: string): boolean {
   if (!/^\d{2}:\d{2}$/.test(value)) return false;
@@ -288,8 +533,12 @@ function createDefaultAdminUser(): StoredUser {
     email: 'ict@support.org',
     passwordHash: hashPassword('HNITAdmin'),
     role: 'admin',
-    department: 'ICT Support',
+    serviceElement: 'Information Management, QA & QI',
+    department: 'ICT Office',
     status: 'Active',
+    emailVerified: true,
+    approvalStatus: 'Approved',
+    registrationSource: 'system',
     avatarInitials: 'IS',
     createdAt: new Date().toISOString(),
   };
@@ -298,7 +547,7 @@ function createDefaultAdminUser(): StoredUser {
 function createSeedStore(): DataStore {
   return {
     users: [createDefaultAdminUser()],
-    departments: [],
+    departments: buildSeedDepartments(),
     sessions: [],
     otps: [],
     assets: [],
@@ -340,13 +589,57 @@ class StoreRepository {
     const raw = fs.readFileSync(this.storePath, 'utf8');
     const parsed = JSON.parse(raw) as DataStore;
     let mutated = false;
-    if (!Array.isArray(parsed.departments)) {
-      parsed.departments = [];
+    if (
+      !Array.isArray(parsed.departments) ||
+      parsed.departments.length === 0 ||
+      parsed.departments.some((d) => !d.serviceElement)
+    ) {
+      const existingCustom = Array.isArray(parsed.departments)
+        ? parsed.departments.filter((d) => Boolean(d.serviceElement))
+        : [];
+      const seeded = buildSeedDepartments();
+      const existingKeys = new Set(
+        seeded.map((d) => `${d.serviceElement.toLowerCase()}::${d.name.toLowerCase()}`),
+      );
+      for (const item of existingCustom) {
+        const key = `${item.serviceElement.toLowerCase()}::${item.name.toLowerCase()}`;
+        if (!existingKeys.has(key)) {
+          seeded.push(item);
+          existingKeys.add(key);
+        }
+      }
+      parsed.departments = seeded;
       mutated = true;
     }
     if (!Array.isArray(parsed.users) || parsed.users.length === 0) {
       parsed.users = [createDefaultAdminUser()];
       mutated = true;
+    } else {
+      for (const u of parsed.users) {
+        if (u.email.toLowerCase() === 'ict@support.org') {
+          if (!u.serviceElement) {
+            u.serviceElement = 'Information Management, QA & QI';
+            mutated = true;
+          }
+          if (u.department === 'ICT Support') {
+            u.department = 'ICT Office';
+            mutated = true;
+          }
+        }
+        if (u.emailVerified === undefined) {
+          u.emailVerified = u.status === 'Active';
+          mutated = true;
+        }
+        if (!u.approvalStatus) {
+          u.approvalStatus =
+            u.status === 'Active' ? 'Approved' : u.status === 'Inactive' ? 'Rejected' : 'Pending';
+          mutated = true;
+        }
+        if (!u.registrationSource) {
+          u.registrationSource = u.role === 'admin' ? 'system' : 'self';
+          mutated = true;
+        }
+      }
     }
     if (mutated) {
       this.writeAtomic(parsed);
@@ -371,7 +664,6 @@ class StoreRepository {
 export function createApp(options?: { dataDir?: string }): express.Express {
   const repo = new StoreRepository(options?.dataDir);
   const app = express();
-  const isProd = process.env.NODE_ENV === 'production';
 
   const allowedOrigins = new Set<string>(
     [
@@ -538,8 +830,9 @@ export function createApp(options?: { dataDir?: string }): express.Express {
   });
 
   app.post('/api/auth/setup-admin', (req: Request, res: Response) => {
-    const { name, department, phone, email, password } = req.body as Partial<{
+    const { name, serviceElement, department, phone, email, password } = req.body as Partial<{
       name: string;
+      serviceElement: string;
       department: string;
       phone: string;
       email: string;
@@ -555,6 +848,10 @@ export function createApp(options?: { dataDir?: string }): express.Express {
     }
 
     const cleanName = typeof name === 'string' ? name.trim() : '';
+    const cleanServiceElement =
+      typeof serviceElement === 'string' && serviceElement.trim()
+        ? serviceElement.trim()
+        : 'Information Management, QA & QI';
     const cleanDept = typeof department === 'string' ? department.trim() : '';
     const cleanPhone = normalizePhone(phone);
     const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
@@ -576,6 +873,12 @@ export function createApp(options?: { dataDir?: string }): express.Express {
     }
 
     const nowIso = new Date().toISOString();
+    const matchedDept = store.departments.find(
+      (d) =>
+        d.name.toLowerCase() === cleanDept.toLowerCase() &&
+        (!serviceElement || d.serviceElement.toLowerCase() === cleanServiceElement.toLowerCase()),
+    );
+
     const adminUser: StoredUser = {
       id: `usr-${crypto.randomUUID().slice(0, 8)}`,
       name: cleanName,
@@ -583,16 +886,21 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       phone: cleanPhone || undefined,
       passwordHash: hashPassword(cleanPass),
       role: 'admin',
-      department: cleanDept,
+      serviceElement: matchedDept?.serviceElement || cleanServiceElement,
+      department: matchedDept?.name || cleanDept,
       status: 'Active',
+      emailVerified: true,
+      approvalStatus: 'Approved',
+      registrationSource: 'system',
       avatarInitials: makeInitials(cleanName),
       createdAt: nowIso,
     };
 
     store.users.push(adminUser);
-    if (!store.departments.some((d) => d.name.toLowerCase() === cleanDept.toLowerCase())) {
+    if (!matchedDept) {
       store.departments.push({
         id: `dep-${crypto.randomUUID().slice(0, 8)}`,
+        serviceElement: cleanServiceElement,
         name: cleanDept,
         createdAt: nowIso,
       });
@@ -606,7 +914,7 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       actorEmail: adminUser.email,
       targetType: 'user',
       targetId: adminUser.id,
-      details: `Initialized primary administrator account for ${adminUser.email} (${cleanDept}).`,
+      details: `Initialized primary administrator account for ${adminUser.email} (${adminUser.department}).`,
     });
 
     repo.save(store);
@@ -618,9 +926,10 @@ export function createApp(options?: { dataDir?: string }): express.Express {
     });
   });
 
-  app.post('/api/auth/register', (req: Request, res: Response) => {
-    const { name, department, phone, email, password } = req.body as Partial<{
+  app.post('/api/auth/register', async (req: Request, res: Response) => {
+    const { name, serviceElement, department, phone, email, password } = req.body as Partial<{
       name: string;
+      serviceElement: string;
       department: string;
       phone: string;
       email: string;
@@ -628,14 +937,22 @@ export function createApp(options?: { dataDir?: string }): express.Express {
     }>;
 
     const cleanName = typeof name === 'string' ? name.trim() : '';
+    const cleanServiceElement = typeof serviceElement === 'string' ? serviceElement.trim() : '';
     const cleanDept = typeof department === 'string' ? department.trim() : '';
     const cleanPhone = normalizePhone(phone);
     const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
     const cleanPass = typeof password === 'string' ? password : '';
 
-    if (cleanName.length < 2 || cleanDept.length < 2 || !cleanEmail.includes('@') || cleanPass.length < 6) {
+    if (
+      cleanName.length < 2 ||
+      cleanServiceElement.length < 2 ||
+      cleanDept.length < 2 ||
+      !cleanEmail.includes('@') ||
+      cleanPass.length < 6
+    ) {
       res.status(400).json({
-        error: 'Provide full name, department, valid work email, and a password of at least 6 characters.',
+        error:
+          'Provide full name, service element, department, valid work email, and a password of at least 6 characters.',
       });
       return;
     }
@@ -645,23 +962,39 @@ export function createApp(options?: { dataDir?: string }): express.Express {
     }
 
     const store = repo.load();
+    const matchedDept = store.departments.find(
+      (d) =>
+        d.serviceElement.toLowerCase() === cleanServiceElement.toLowerCase() &&
+        d.name.toLowerCase() === cleanDept.toLowerCase(),
+    );
+    if (!matchedDept) {
+      res.status(400).json({
+        error: 'Select a valid Service Element and matching Department from the hospital directory.',
+      });
+      return;
+    }
+
     const existing = store.users.find((u) => u.email.toLowerCase() === cleanEmail);
     if (existing && existing.status === 'Active') {
       res.status(409).json({ error: 'An active account with this email already exists.' });
       return;
     }
 
-    const otpCode = isProd ? String(crypto.randomInt(100000, 1000000)) : DEV_OTP_CODE;
+    const otpCode = String(crypto.randomInt(100000, 1000000));
     const passwordHash = hashPassword(cleanPass);
     const nowIso = new Date().toISOString();
 
     let userId: string;
     if (existing) {
       existing.name = cleanName;
-      existing.department = cleanDept;
+      existing.serviceElement = matchedDept.serviceElement;
+      existing.department = matchedDept.name;
       if (cleanPhone) existing.phone = cleanPhone;
       existing.passwordHash = passwordHash;
       existing.status = 'Pending';
+      existing.emailVerified = false;
+      existing.approvalStatus = 'Pending';
+      existing.registrationSource = 'self';
       existing.avatarInitials = makeInitials(cleanName);
       userId = existing.id;
     } else {
@@ -673,8 +1006,12 @@ export function createApp(options?: { dataDir?: string }): express.Express {
         phone: cleanPhone || undefined,
         passwordHash,
         role: 'user',
-        department: cleanDept,
+        serviceElement: matchedDept.serviceElement,
+        department: matchedDept.name,
         status: 'Pending',
+        emailVerified: false,
+        approvalStatus: 'Pending',
+        registrationSource: 'self',
         avatarInitials: makeInitials(cleanName),
         createdAt: nowIso,
       });
@@ -695,25 +1032,45 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       actorEmail: cleanEmail,
       targetType: 'user',
       targetId: userId,
-      details: `Registered account for ${cleanEmail} (${cleanDept}), awaiting OTP activation.`,
+      details: `Registered account for ${cleanEmail} (${matchedDept.serviceElement} · ${matchedDept.name}), awaiting email verification and admin approval.`,
     });
 
     repo.save(store);
 
+    const mailResult = await sendVerificationEmail({
+      to: cleanEmail,
+      name: cleanName,
+      otp: otpCode,
+      kind: 'register',
+    });
+
     res.status(201).json({
-      message: 'Verification code generated. Enter the 6-digit OTP to activate your workspace account.',
+      message:
+        mailResult.sentVia === 'smtp'
+          ? `Verification code emailed to ${cleanEmail}. Verify your email, then wait for administrator approval.`
+          : 'Verification code generated. Verify your email, then an administrator will approve your account.',
       email: cleanEmail,
-      ...(!process.env.SMTP_HOST ? { devOtp: otpCode } : isProd ? {} : { devOtp: otpCode }),
+      emailSentVia: mailResult.sentVia,
+      ...(mailResult.devOtp ? { devOtp: mailResult.devOtp } : {}),
     });
   });
 
   app.post('/api/auth/activate', (req: Request, res: Response) => {
-    const { email, otp } = req.body as Partial<{ email: string; otp: string }>;
+    const { email, otp, password } = req.body as Partial<{
+      email: string;
+      otp: string;
+      password: string;
+    }>;
     const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
     const cleanOtp = typeof otp === 'string' ? otp.trim() : '';
+    const cleanPass = typeof password === 'string' ? password.trim() : '';
 
     if (!cleanEmail || !/^\d{6}$/.test(cleanOtp)) {
       res.status(400).json({ error: 'Enter a valid email and 6-digit verification code.' });
+      return;
+    }
+    if (cleanPass && cleanPass.length < 6) {
+      res.status(400).json({ error: 'Password must be at least 6 characters.' });
       return;
     }
 
@@ -727,7 +1084,7 @@ export function createApp(options?: { dataDir?: string }): express.Express {
     if (Date.parse(otpEntry.expiresAt) <= Date.now()) {
       store.otps = store.otps.filter((o) => o.email !== cleanEmail);
       repo.save(store);
-      res.status(400).json({ error: 'Verification code has expired. Please register again.' });
+      res.status(400).json({ error: 'Verification code has expired. Request a new code or register again.' });
       return;
     }
 
@@ -742,9 +1099,44 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       return;
     }
 
-    user.status = 'Active';
+    if (cleanPass) {
+      user.passwordHash = hashPassword(cleanPass);
+    }
+
+    user.emailVerified = true;
     store.otps = store.otps.filter((o) => o.email !== cleanEmail);
-    const session = createSessionForUser(store, user);
+    const nowIso = new Date().toISOString();
+
+    if (user.approvalStatus === 'Approved') {
+      user.status = 'Active';
+      appendAudit(store, {
+        action: 'user.activated',
+        actorId: user.id,
+        actorName: user.name,
+        actorEmail: user.email,
+        targetType: 'user',
+        targetId: user.id,
+        details: `Verified email and activated invited account for ${user.email}.`,
+      });
+      repo.save(store);
+      res.json({
+        requiresAdminApproval: false,
+        message: 'Email verified! Your account is now active — sign in below.',
+        user: sanitizeUser(user),
+      });
+      return;
+    }
+
+    user.status = 'Pending';
+    user.approvalStatus = 'Pending';
+    store.notifications.unshift({
+      id: `ntf-${crypto.randomUUID().slice(0, 8)}`,
+      title: 'New registration awaiting approval',
+      message: `${user.name} (${user.email}, ${user.department}) verified their email and is waiting for administrator approval.`,
+      type: 'system',
+      read: false,
+      createdAt: nowIso,
+    });
 
     appendAudit(store, {
       action: 'user.activated',
@@ -753,13 +1145,14 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       actorEmail: user.email,
       targetType: 'user',
       targetId: user.id,
-      details: `Activated workspace access for ${user.email} via 6-digit OTP.`,
+      details: `Verified email for ${user.email}; registration now awaits administrator approval.`,
     });
 
     repo.save(store);
     res.json({
-      token: session.token,
-      expiresAt: session.expiresAt,
+      requiresAdminApproval: true,
+      message:
+        'Email verified! Your registration now awaits administrator approval before you can sign in.',
       user: sanitizeUser(user),
     });
   });
@@ -791,8 +1184,26 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       return;
     }
 
-    if (user.status === 'Pending') {
-      res.status(403).json({ error: 'Account pending OTP activation. Verify your 6-digit code first.' });
+    if (user.emailVerified === false) {
+      res.status(403).json({
+        error: 'Email address not verified yet. Enter the 6-digit verification code sent to your email first.',
+        code: 'EMAIL_VERIFICATION_REQUIRED',
+      });
+      return;
+    }
+    if (user.approvalStatus === 'Rejected') {
+      res.status(403).json({
+        error: 'This registration request was rejected by an administrator.',
+        code: 'REGISTRATION_REJECTED',
+      });
+      return;
+    }
+    if (user.approvalStatus === 'Pending' || user.status === 'Pending') {
+      res.status(403).json({
+        error:
+          'Your account registration is awaiting administrator approval. You can sign in once an administrator approves it.',
+        code: 'ADMIN_APPROVAL_PENDING',
+      });
       return;
     }
     if (user.status === 'Inactive') {
@@ -857,13 +1268,14 @@ export function createApp(options?: { dataDir?: string }): express.Express {
     res.json({ users: store.users.map(sanitizeUser) });
   });
 
-  app.post('/api/users/invite', requireAuth, requireAdmin, (req: AuthenticatedRequest, res: Response) => {
-    const { name, email, phone, password, role, department } = req.body as Partial<{
+  app.post('/api/users/invite', requireAuth, requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+    const { name, email, phone, password, role, serviceElement, department } = req.body as Partial<{
       name: string;
       email: string;
       phone: string;
       password: string;
       role: UserRole;
+      serviceElement: string;
       department: string;
     }>;
 
@@ -871,11 +1283,19 @@ export function createApp(options?: { dataDir?: string }): express.Express {
     const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
     const cleanPhone = normalizePhone(phone);
     const cleanPass = typeof password === 'string' ? password.trim() : '';
+    const cleanServiceElement = typeof serviceElement === 'string' ? serviceElement.trim() : '';
     const cleanDept = typeof department === 'string' ? department.trim() : '';
     const cleanRole: UserRole = role === 'admin' ? 'admin' : 'user';
 
-    if (cleanName.length < 2 || !cleanEmail.includes('@') || cleanDept.length < 2) {
-      res.status(400).json({ error: 'Provide full name, valid email, role, and department.' });
+    if (
+      cleanName.length < 2 ||
+      !cleanEmail.includes('@') ||
+      cleanServiceElement.length < 2 ||
+      cleanDept.length < 2
+    ) {
+      res.status(400).json({
+        error: 'Provide full name, valid email, role, service element, and department.',
+      });
       return;
     }
     if (cleanPass && cleanPass.length < 6) {
@@ -893,6 +1313,20 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       return;
     }
 
+    const matchedDept = store.departments.find(
+      (d) =>
+        d.serviceElement.toLowerCase() === cleanServiceElement.toLowerCase() &&
+        d.name.toLowerCase() === cleanDept.toLowerCase(),
+    );
+    if (!matchedDept) {
+      res.status(400).json({
+        error: 'Select a valid Service Element and matching Department from the hospital directory.',
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const otpCode = String(crypto.randomInt(100000, 1000000));
     const secretToHash = cleanPass || crypto.randomBytes(16).toString('hex');
     const created: StoredUser = {
       id: `usr-${crypto.randomUUID().slice(0, 8)}`,
@@ -901,13 +1335,25 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       phone: cleanPhone || undefined,
       passwordHash: hashPassword(secretToHash),
       role: cleanRole,
-      department: cleanDept,
-      status: 'Active',
+      serviceElement: matchedDept.serviceElement,
+      department: matchedDept.name,
+      status: 'Pending',
+      emailVerified: false,
+      approvalStatus: 'Approved',
+      registrationSource: 'invited',
       avatarInitials: makeInitials(cleanName),
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
     };
 
     store.users.push(created);
+    store.otps = store.otps.filter((o) => o.email !== cleanEmail);
+    store.otps.push({
+      email: cleanEmail,
+      otpHash: sha256(otpCode),
+      expiresAt: new Date(Date.now() + INVITE_OTP_TTL_MS).toISOString(),
+      createdAt: nowIso,
+    });
+
     appendAudit(store, {
       action: 'user.invited',
       actorId: req.user!.id,
@@ -915,43 +1361,141 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       actorEmail: req.user!.email,
       targetType: 'user',
       targetId: created.id,
-      details: `Invited ${created.name} (${created.email}) as ${created.role} in ${created.department}.`,
+      details: `Invited ${created.name} (${created.email}) as ${created.role} in ${matchedDept.serviceElement} · ${matchedDept.name}; verification email sent.`,
     });
 
     repo.save(store);
-    res.status(201).json({ user: sanitizeUser(created) });
+
+    const mailResult = await sendVerificationEmail({
+      to: cleanEmail,
+      name: cleanName,
+      otp: otpCode,
+      kind: 'invite',
+    });
+
+    res.status(201).json({
+      user: sanitizeUser(created),
+      message:
+        mailResult.sentVia === 'smtp'
+          ? `Invitation & verification email sent to ${cleanEmail}.`
+          : `Invited ${cleanName}. Share verification code ${otpCode} so they can verify their email before signing in.`,
+      emailSentVia: mailResult.sentVia,
+      ...(mailResult.devOtp ? { devOtp: mailResult.devOtp } : {}),
+    });
   });
+
+  app.post(
+    '/api/users/:id/resend-verification',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const userId = String(req.params.id);
+      const store = repo.load();
+      const target = store.users.find((u) => u.id === userId);
+      if (!target) {
+        res.status(404).json({ error: 'User account not found.' });
+        return;
+      }
+      if (target.emailVerified) {
+        res.status(400).json({ error: 'This user has already verified their email address.' });
+        return;
+      }
+      if (target.status === 'Inactive' || target.approvalStatus === 'Rejected') {
+        res.status(400).json({ error: 'Cannot resend verification to an inactive or rejected account.' });
+        return;
+      }
+
+      const otpCode = String(crypto.randomInt(100000, 1000000));
+      const nowIso = new Date().toISOString();
+      store.otps = store.otps.filter((o) => o.email !== target.email.toLowerCase());
+      store.otps.push({
+        email: target.email.toLowerCase(),
+        otpHash: sha256(otpCode),
+        expiresAt: new Date(Date.now() + INVITE_OTP_TTL_MS).toISOString(),
+        createdAt: nowIso,
+      });
+
+      appendAudit(store, {
+        action: 'user.verification_resent',
+        actorId: req.user!.id,
+        actorName: req.user!.name,
+        actorEmail: req.user!.email,
+        targetType: 'user',
+        targetId: target.id,
+        details: `Resent email verification code to ${target.email}.`,
+      });
+      repo.save(store);
+
+      const mailResult = await sendVerificationEmail({
+        to: target.email,
+        name: target.name,
+        otp: otpCode,
+        kind: target.registrationSource === 'invited' ? 'invite' : 'register',
+      });
+
+      res.json({
+        user: sanitizeUser(target),
+        message:
+          mailResult.sentVia === 'smtp'
+            ? `Verification email resent to ${target.email}.`
+            : `New verification code ${otpCode} generated for ${target.email}.`,
+        emailSentVia: mailResult.sentVia,
+        ...(mailResult.devOtp ? { devOtp: mailResult.devOtp } : {}),
+      });
+    },
+  );
 
   // -------------------------------------------------------------------------
   // Departments
   // -------------------------------------------------------------------------
   app.get('/api/departments', (_req: Request, res: Response) => {
     const store = repo.load();
-    const sorted = [...store.departments].sort((a, b) => a.name.localeCompare(b.name));
+    const sorted = [...store.departments].sort(
+      (a, b) => a.serviceElement.localeCompare(b.serviceElement) || a.name.localeCompare(b.name),
+    );
     res.json({ departments: sorted });
   });
 
   app.post('/api/departments', requireAuth, requireAdmin, (req: AuthenticatedRequest, res: Response) => {
-    const { name, code } = req.body as Partial<{ name: string; code: string }>;
+    const { serviceElement, name, code } = req.body as Partial<{
+      serviceElement: string;
+      name: string;
+      code: string;
+    }>;
+    const cleanServiceElement =
+      typeof serviceElement === 'string' ? serviceElement.trim().replace(/\s+/g, ' ') : '';
     const cleanName = typeof name === 'string' ? name.trim().replace(/\s+/g, ' ') : '';
     const cleanCode =
       typeof code === 'string' && code.trim()
         ? code.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 12)
         : undefined;
 
+    if (cleanServiceElement.length < 2 || cleanServiceElement.length > 80) {
+      res.status(400).json({ error: 'Service Element must be between 2 and 80 characters.' });
+      return;
+    }
     if (cleanName.length < 2 || cleanName.length > 80) {
       res.status(400).json({ error: 'Department name must be between 2 and 80 characters.' });
       return;
     }
 
     const store = repo.load();
-    if (store.departments.some((d) => d.name.toLowerCase() === cleanName.toLowerCase())) {
-      res.status(409).json({ error: `Department "${cleanName}" already exists.` });
+    if (
+      store.departments.some(
+        (d) =>
+          d.serviceElement.toLowerCase() === cleanServiceElement.toLowerCase() &&
+          d.name.toLowerCase() === cleanName.toLowerCase(),
+      )
+    ) {
+      res.status(409).json({
+        error: `Department "${cleanName}" already exists under "${cleanServiceElement}".`,
+      });
       return;
     }
 
     const department: DepartmentRecord = {
       id: `dep-${crypto.randomUUID().slice(0, 8)}`,
+      serviceElement: cleanServiceElement,
       name: cleanName,
       ...(cleanCode ? { code: cleanCode } : {}),
       createdAt: new Date().toISOString(),
@@ -965,7 +1509,7 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       actorEmail: req.user!.email,
       targetType: 'department',
       targetId: department.id,
-      details: `Added department "${department.name}"${department.code ? ` (${department.code})` : ''}.`,
+      details: `Added department "${department.name}" under ${department.serviceElement}${department.code ? ` (${department.code})` : ''}.`,
     });
 
     repo.save(store);
@@ -989,7 +1533,7 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       actorEmail: req.user!.email,
       targetType: 'department',
       targetId: removed.id,
-      details: `Deleted department "${removed.name}".`,
+      details: `Deleted department "${removed.name}" (${removed.serviceElement}).`,
     });
 
     repo.save(store);
@@ -998,15 +1542,18 @@ export function createApp(options?: { dataDir?: string }): express.Express {
 
   app.patch('/api/users/:id', requireAuth, requireAdmin, (req: AuthenticatedRequest, res: Response) => {
     const userId = String(req.params.id);
-    const { name, email, phone, password, role, status, department } = req.body as Partial<{
-      name: string;
-      email: string;
-      phone: string;
-      password: string;
-      role: UserRole;
-      status: UserStatus;
-      department: string;
-    }>;
+    const { name, email, phone, password, role, status, approvalStatus, serviceElement, department } =
+      req.body as Partial<{
+        name: string;
+        email: string;
+        phone: string;
+        password: string;
+        role: UserRole;
+        status: UserStatus;
+        approvalStatus: ApprovalStatus;
+        serviceElement: string;
+        department: string;
+      }>;
 
     const store = repo.load();
     const target = store.users.find((u) => u.id === userId);
@@ -1015,7 +1562,10 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       return;
     }
 
-    if (target.id === req.user!.id && (role === 'user' || status === 'Inactive')) {
+    if (
+      target.id === req.user!.id &&
+      (role === 'user' || status === 'Inactive' || approvalStatus === 'Rejected')
+    ) {
       res.status(400).json({ error: 'You cannot demote or deactivate your own active administrator account.' });
       return;
     }
@@ -1024,7 +1574,10 @@ export function createApp(options?: { dataDir?: string }): express.Express {
     const isLastActiveAdmin =
       target.role === 'admin' && target.status === 'Active' && activeAdmins.length <= 1;
 
-    if (isLastActiveAdmin && (role === 'user' || status === 'Inactive')) {
+    if (
+      isLastActiveAdmin &&
+      (role === 'user' || status === 'Inactive' || approvalStatus === 'Rejected')
+    ) {
       res.status(400).json({ error: 'At least one active administrator is required.' });
       return;
     }
@@ -1092,13 +1645,67 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       if (target.role !== role) changes.push(`role=${role}`);
       target.role = role;
     }
+
+    if (approvalStatus === 'Approved') {
+      if (target.emailVerified === false) {
+        res.status(409).json({
+          error: 'This user must verify their email address before their registration can be approved.',
+        });
+        return;
+      }
+      if (target.approvalStatus !== 'Approved') changes.push('approvalStatus=Approved');
+      if (target.status !== 'Active') changes.push('status=Active');
+      target.approvalStatus = 'Approved';
+      target.status = 'Active';
+      store.notifications.unshift({
+        id: `ntf-${crypto.randomUUID().slice(0, 8)}`,
+        userId: target.id,
+        title: 'Account approved',
+        message: `Your Uganda Martyrs Lubaga Hospital account was approved by ${req.user!.name}.`,
+        type: 'approval',
+        read: false,
+        createdAt: new Date().toISOString(),
+      });
+    } else if (approvalStatus === 'Rejected') {
+      if (target.approvalStatus !== 'Rejected') changes.push('approvalStatus=Rejected');
+      if (target.status !== 'Inactive') changes.push('status=Inactive');
+      target.approvalStatus = 'Rejected';
+      target.status = 'Inactive';
+      store.sessions = store.sessions.filter((s) => s.userId !== target.id);
+      store.otps = store.otps.filter((o) => o.email !== target.email.toLowerCase());
+    } else if (approvalStatus === 'Pending') {
+      if (target.approvalStatus !== 'Pending') changes.push('approvalStatus=Pending');
+      target.approvalStatus = 'Pending';
+      target.status = 'Pending';
+      store.sessions = store.sessions.filter((s) => s.userId !== target.id);
+    }
+
     if (status === 'Active' || status === 'Pending' || status === 'Inactive') {
+      if (status === 'Active' && target.emailVerified === false) {
+        res.status(409).json({
+          error: 'This user must verify their email address before their account can be activated.',
+        });
+        return;
+      }
+      if (status === 'Active' && target.approvalStatus !== 'Approved') {
+        target.approvalStatus = 'Approved';
+        changes.push('approvalStatus=Approved');
+      }
       if (target.status !== status) changes.push(`status=${status}`);
       target.status = status;
       if (status !== 'Active') {
         store.sessions = store.sessions.filter((s) => s.userId !== target.id);
       }
     }
+
+    if (typeof serviceElement === 'string' && serviceElement.trim()) {
+      const cleanSe = serviceElement.trim();
+      if (target.serviceElement !== cleanSe) {
+        target.serviceElement = cleanSe;
+        changes.push(`serviceElement=${cleanSe}`);
+      }
+    }
+
     if (typeof department === 'string') {
       const cleanDept = department.trim();
       if (cleanDept.length < 2) {
@@ -1353,8 +1960,9 @@ export function createApp(options?: { dataDir?: string }): express.Express {
   });
 
   app.post('/api/bookings', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-    const { assetId, start, startTime, end, endTime, purpose, notes } = req.body as Partial<{
+    const { assetId, department, start, startTime, end, endTime, purpose, notes } = req.body as Partial<{
       assetId: string;
+      department: string;
       start: string;
       startTime: string;
       end: string;
@@ -1364,6 +1972,7 @@ export function createApp(options?: { dataDir?: string }): express.Express {
     }>;
 
     const cleanAssetId = typeof assetId === 'string' ? assetId.trim() : '';
+    const cleanRequestedDept = typeof department === 'string' ? department.trim() : '';
     const cleanStart = typeof start === 'string' ? start.trim() : '';
     const cleanEnd = typeof end === 'string' ? end.trim() : '';
     const cleanStartTime =
@@ -1424,6 +2033,10 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       return;
     }
 
+    const matchedDept = cleanRequestedDept
+      ? store.departments.find((d) => d.name.toLowerCase() === cleanRequestedDept.toLowerCase())
+      : undefined;
+
     const maxBookingNum = store.bookings.reduce((max, b) => {
       const match = /^BK-(\d+)$/.exec(b.id);
       return match ? Math.max(max, Number(match[1])) : max;
@@ -1438,7 +2051,7 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       requesterName: req.user!.name,
       requesterEmail: req.user!.email,
       requesterPhone: req.user!.phone,
-      department: req.user!.department,
+      department: matchedDept?.name || req.user!.department,
       start: cleanStart,
       startTime: cleanStartTime,
       end: cleanEnd,

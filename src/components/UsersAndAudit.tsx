@@ -1,21 +1,29 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   Building2,
+  Check,
+  CheckCircle2,
   Download,
+  KeyRound,
+  Mail,
   MoreVertical,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
+  ShieldAlert,
   Trash2,
   UserPlus,
   X,
 } from 'lucide-react';
 import { ApiError } from '../services/mockApi';
 import type {
+  ApprovalStatus,
   AuditEvent,
   CreateDepartmentPayload,
   Department,
   InviteUserPayload,
+  InviteUserResponse,
   UpdateUserPayload,
   User,
   UserRole,
@@ -32,7 +40,8 @@ interface UsersPageProps {
   users: User[];
   departments: Department[];
   currentUser: User;
-  onInviteUser: (payload: InviteUserPayload) => Promise<void>;
+  onInviteUser: (payload: InviteUserPayload) => Promise<InviteUserResponse>;
+  onResendVerification: (id: string) => Promise<InviteUserResponse>;
   onUpdateUser: (id: string, patch: UpdateUserPayload) => Promise<boolean>;
   onDeleteUser: (id: string) => Promise<boolean>;
   onCreateDepartment: (payload: CreateDepartmentPayload) => Promise<void>;
@@ -44,6 +53,7 @@ export function UsersPage({
   departments,
   currentUser,
   onInviteUser,
+  onResendVerification,
   onUpdateUser,
   onDeleteUser,
   onCreateDepartment,
@@ -52,18 +62,30 @@ export function UsersPage({
   const [search, setSearch] = useState('');
   const [showInvite, setShowInvite] = useState(false);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [verificationNotice, setVerificationNotice] = useState<InviteUserResponse | null>(null);
+  const [busyActionUserId, setBusyActionUserId] = useState<string | null>(null);
+
+  const serviceElements = Array.from(new Set(departments.map((d) => d.serviceElement)));
 
   // Invite form state
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [invitePassword, setInvitePassword] = useState('');
+  const [inviteServiceElement, setInviteServiceElement] = useState(
+    departments[0]?.serviceElement || '',
+  );
   const [department, setDepartment] = useState(departments[0]?.name || '');
   const [role, setRole] = useState<UserRole>('user');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   // Department management state
+  const [deptServiceElementFilter, setDeptServiceElementFilter] = useState('all');
+  const [deptServiceElement, setDeptServiceElement] = useState(
+    departments[0]?.serviceElement || '',
+  );
+  const [customServiceElement, setCustomServiceElement] = useState('');
   const [deptName, setDeptName] = useState('');
   const [deptCode, setDeptCode] = useState('');
   const [deptError, setDeptError] = useState<string | null>(null);
@@ -77,9 +99,11 @@ export function UsersPage({
   const [editEmail, setEditEmail] = useState('');
   const [editPhone, setEditPhone] = useState('');
   const [editPassword, setEditPassword] = useState('');
+  const [editServiceElement, setEditServiceElement] = useState('');
   const [editDept, setEditDept] = useState('');
   const [editRole, setEditRole] = useState<UserRole>('user');
   const [editStatus, setEditStatus] = useState<UserStatus>('Active');
+  const [editApprovalStatus, setEditApprovalStatus] = useState<ApprovalStatus>('Approved');
   const [editError, setEditError] = useState<string | null>(null);
   const [editSubmitting, setEditSubmitting] = useState(false);
 
@@ -88,10 +112,21 @@ export function UsersPage({
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
 
   useEffect(() => {
-    if (departments.length > 0 && !departments.some((d) => d.name === department)) {
-      setDepartment(departments[0].name);
+    if (departments.length === 0) return;
+    if (!inviteServiceElement || !serviceElements.includes(inviteServiceElement)) {
+      const firstSe = departments[0].serviceElement;
+      setInviteServiceElement(firstSe);
+      setDepartment(departments.find((d) => d.serviceElement === firstSe)?.name || '');
+    } else {
+      const matching = departments.filter((d) => d.serviceElement === inviteServiceElement);
+      if (matching.length > 0 && !matching.some((d) => d.name === department)) {
+        setDepartment(matching[0].name);
+      }
     }
-  }, [departments, department]);
+    if (!deptServiceElement) {
+      setDeptServiceElement(departments[0].serviceElement);
+    }
+  }, [departments, inviteServiceElement, department, deptServiceElement, serviceElements]);
 
   useEffect(() => {
     if (!openMenuId && !showInvite && !editTarget && !deleteTarget) return;
@@ -118,6 +153,10 @@ export function UsersPage({
   }, [openMenuId, showInvite, submitting, editTarget, editSubmitting, deleteTarget, deleteSubmitting]);
 
   const isAdmin = currentUser.role === 'admin';
+  const pendingQueue = users.filter(
+    (u) => u.status === 'Pending' || u.approvalStatus === 'Pending' || u.emailVerified === false,
+  );
+
   const filtered = users.filter((u) => {
     const q = search.trim().toLowerCase();
     return (
@@ -125,9 +164,38 @@ export function UsersPage({
       u.name.toLowerCase().includes(q) ||
       u.email.toLowerCase().includes(q) ||
       (u.phone || '').toLowerCase().includes(q) ||
+      (u.serviceElement || '').toLowerCase().includes(q) ||
       u.department.toLowerCase().includes(q)
     );
   });
+
+  const filteredDepartments =
+    deptServiceElementFilter === 'all'
+      ? departments
+      : departments.filter((d) => d.serviceElement === deptServiceElementFilter);
+
+  const inviteDepartments = inviteServiceElement
+    ? departments.filter((d) => d.serviceElement === inviteServiceElement)
+    : departments;
+
+  const editServiceElementOptions = Array.from(
+    new Set([
+      ...serviceElements,
+      ...(editTarget?.serviceElement ? [editTarget.serviceElement] : []),
+    ]),
+  );
+
+  const editDepartmentsForElement = editServiceElement
+    ? departments.filter((d) => d.serviceElement === editServiceElement)
+    : departments;
+  const editDeptOptionNames = Array.from(
+    new Set([
+      ...editDepartmentsForElement.map((d) => d.name),
+      ...(editTarget?.department && editTarget.serviceElement === editServiceElement
+        ? [editTarget.department]
+        : []),
+    ]),
+  );
 
   const handleInvite = async (e: FormEvent) => {
     e.preventDefault();
@@ -138,14 +206,16 @@ export function UsersPage({
     }
     setSubmitting(true);
     try {
-      await onInviteUser({
+      const res = await onInviteUser({
         name,
         email,
         phone: phone.trim() || undefined,
         password: invitePassword.trim() || undefined,
         role,
+        serviceElement: inviteServiceElement,
         department,
       });
+      setVerificationNotice(res);
       setShowInvite(false);
       setName('');
       setEmail('');
@@ -159,9 +229,48 @@ export function UsersPage({
     }
   };
 
+  const handleResendCode = async (userId: string) => {
+    setOpenMenuId(null);
+    setBusyActionUserId(userId);
+    try {
+      const res = await onResendVerification(userId);
+      setVerificationNotice(res);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to resend verification email.');
+    } finally {
+      setBusyActionUserId(null);
+    }
+  };
+
+  const handleApproveUser = async (userId: string) => {
+    setOpenMenuId(null);
+    setBusyActionUserId(userId);
+    try {
+      await onUpdateUser(userId, { approvalStatus: 'Approved' });
+    } finally {
+      setBusyActionUserId(null);
+    }
+  };
+
+  const handleRejectUser = async (userId: string) => {
+    setOpenMenuId(null);
+    setBusyActionUserId(userId);
+    try {
+      await onUpdateUser(userId, { approvalStatus: 'Rejected' });
+    } finally {
+      setBusyActionUserId(null);
+    }
+  };
+
   const handleAddDepartment = async (e: FormEvent) => {
     e.preventDefault();
     setDeptError(null);
+    const resolvedServiceElement =
+      deptServiceElement === '__custom__' ? customServiceElement.trim() : deptServiceElement.trim();
+    if (resolvedServiceElement.length < 2) {
+      setDeptError('Select or enter a Service Element (at least 2 characters).');
+      return;
+    }
     if (deptName.trim().length < 2) {
       setDeptError('Enter a department name (at least 2 characters).');
       return;
@@ -169,11 +278,16 @@ export function UsersPage({
     setDeptSubmitting(true);
     try {
       await onCreateDepartment({
+        serviceElement: resolvedServiceElement,
         name: deptName.trim(),
         code: deptCode.trim() || undefined,
       });
       setDeptName('');
       setDeptCode('');
+      setCustomServiceElement('');
+      if (deptServiceElement === '__custom__') {
+        setDeptServiceElement(resolvedServiceElement);
+      }
     } catch (err) {
       setDeptError(err instanceof ApiError ? err.message : 'Unable to create department.');
     } finally {
@@ -201,10 +315,26 @@ export function UsersPage({
     setEditEmail(user.email);
     setEditPhone(user.phone || '');
     setEditPassword('');
+    const matchedDept = departments.find(
+      (d) => d.name.toLowerCase() === user.department.toLowerCase(),
+    );
+    setEditServiceElement(user.serviceElement || matchedDept?.serviceElement || serviceElements[0] || '');
     setEditDept(user.department);
     setEditRole(user.role);
     setEditStatus(user.status);
+    setEditApprovalStatus(
+      user.approvalStatus ||
+        (user.status === 'Active' ? 'Approved' : user.status === 'Inactive' ? 'Rejected' : 'Pending'),
+    );
     setEditError(null);
+  };
+
+  const handleEditServiceElementChange = (nextSe: string) => {
+    setEditServiceElement(nextSe);
+    const matching = departments.filter((d) => d.serviceElement === nextSe);
+    if (matching.length > 0 && !matching.some((d) => d.name === editDept)) {
+      setEditDept(matching[0].name);
+    }
   };
 
   const handleEditSubmit = async (e: FormEvent) => {
@@ -222,9 +352,11 @@ export function UsersPage({
         email: editEmail.trim(),
         phone: editPhone.trim(),
         ...(editPassword.trim() ? { password: editPassword.trim() } : {}),
+        serviceElement: editServiceElement.trim(),
         department: editDept.trim(),
         role: editRole,
         status: editStatus,
+        approvalStatus: editApprovalStatus,
       });
       if (ok) {
         setEditTarget(null);
@@ -250,20 +382,13 @@ export function UsersPage({
     }
   };
 
-  const deptOptionNames = Array.from(
-    new Set([
-      ...departments.map((d) => d.name),
-      ...(editTarget?.department ? [editTarget.department] : []),
-    ]),
-  ).sort((a, b) => a.localeCompare(b));
-
   return (
     <>
       <div className="af-page-header">
         <div>
           <h1 className="af-page-title">People, departments & access</h1>
           <p className="af-page-subtitle">
-            Manage hospital departments, correct or remove staff accounts, and control administrator access.
+            Approve staff registrations, invite verified users, manage hospital Service Elements & Departments, and correct accounts.
           </p>
         </div>
 
@@ -282,18 +407,145 @@ export function UsersPage({
         )}
       </div>
 
-      {isAdmin && (
-        <section className="af-card" aria-label="Hospital departments">
+      {verificationNotice && (
+        <div className="af-alert af-alert-info" role="status" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+            <KeyRound size={17} style={{ flexShrink: 0, marginTop: 2 }} />
+            <div>
+              <div style={{ fontWeight: 600 }}>{verificationNotice.message}</div>
+              {verificationNotice.devOtp && (
+                <div style={{ fontSize: '0.82rem', marginTop: 2 }}>
+                  Email verification code for <strong>{verificationNotice.user.email}</strong>:{' '}
+                  <strong className="tabular-nums">{verificationNotice.devOtp}</strong>
+                </div>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            className="af-icon-btn"
+            style={{ width: 30, height: 30 }}
+            aria-label="Dismiss verification notice"
+            onClick={() => setVerificationNotice(null)}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {isAdmin && pendingQueue.length > 0 && (
+        <section className="af-card" aria-label="Pending registrations and email verifications">
           <div className="af-card-header">
             <div>
               <h2 className="af-card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Building2 size={17} color="#ff772c" />
-                <span>Hospital departments ({departments.length})</span>
+                <ShieldAlert size={17} color="#ff772c" />
+                <span>Pending approvals & email verifications ({pendingQueue.length})</span>
               </h2>
               <p className="af-card-subtitle">
-                Enter new clinical/operational departments or delete obsolete ones.
+                Invited staff must verify their email first; self-registered accounts require email verification plus administrator approval.
               </p>
             </div>
+          </div>
+
+          <div className="af-list-stack">
+            {pendingQueue.map((pendingUser) => {
+              const verified = pendingUser.emailVerified !== false;
+              const isBusy = busyActionUserId === pendingUser.id;
+              return (
+                <div key={pendingUser.id} className="af-list-row" style={{ flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                    <div className="af-avatar">{pendingUser.avatarInitials}</div>
+                    <div style={{ minWidth: 0 }}>
+                      <div className="af-cell-title">
+                        {pendingUser.name}{' '}
+                        <span
+                          className={`af-badge ${
+                            verified ? 'af-badge-reserved' : 'af-badge-pending'
+                          }`}
+                          style={{ marginLeft: 6 }}
+                        >
+                          {verified ? 'Email verified · Needs approval' : 'Awaiting email verification'}
+                        </span>
+                      </div>
+                      <div className="af-cell-sub">
+                        {pendingUser.email}
+                        {pendingUser.phone ? ` · ${pendingUser.phone}` : ''} ·{' '}
+                        {pendingUser.serviceElement
+                          ? `${pendingUser.serviceElement} → ${pendingUser.department}`
+                          : pendingUser.department}{' '}
+                        · {pendingUser.registrationSource === 'invited' ? 'Invited' : 'Self-registered'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="af-actions-row">
+                    {!verified ? (
+                      <button
+                        type="button"
+                        className="af-btn af-btn-secondary af-btn-sm"
+                        disabled={isBusy}
+                        onClick={() => handleResendCode(pendingUser.id)}
+                      >
+                        <RefreshCw size={13} />
+                        <span>{isBusy ? 'Sending...' : 'Resend verification'}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="af-btn af-btn-teal af-btn-sm"
+                        disabled={isBusy}
+                        onClick={() => handleApproveUser(pendingUser.id)}
+                      >
+                        <Check size={14} />
+                        <span>{isBusy ? 'Saving...' : 'Approve account'}</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      className="af-btn af-btn-danger af-btn-sm"
+                      disabled={isBusy}
+                      onClick={() => handleRejectUser(pendingUser.id)}
+                    >
+                      <X size={14} />
+                      <span>Reject</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {isAdmin && (
+        <section className="af-card" aria-label="Hospital service elements and departments">
+          <div className="af-card-header" style={{ flexWrap: 'wrap', gap: 12 }}>
+            <div>
+              <h2 className="af-card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Building2 size={17} color="#ff772c" />
+                <span>
+                  Service Elements ({serviceElements.length}) & Departments ({departments.length})
+                </span>
+              </h2>
+              <p className="af-card-subtitle">
+                Pre-loaded hospital Service Elements and Departments available during account creation and booking.
+              </p>
+            </div>
+
+            <select
+              className="af-select af-select-auto"
+              value={deptServiceElementFilter}
+              onChange={(e) => setDeptServiceElementFilter(e.target.value)}
+              aria-label="Filter departments by service element"
+            >
+              <option value="all">All Service Elements ({serviceElements.length})</option>
+              {serviceElements.map((se) => (
+                <option key={se} value={se}>
+                  {se} ({departments.filter((d) => d.serviceElement === se).length})
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="af-card-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -304,7 +556,47 @@ export function UsersPage({
             )}
 
             <form className="af-dept-form" onSubmit={handleAddDepartment}>
-              <div className="af-field" style={{ flex: '1 1 240px' }}>
+              <div className="af-field" style={{ flex: '1 1 220px' }}>
+                <label className="af-label" htmlFor="new-dept-se">
+                  Service element
+                </label>
+                <select
+                  id="new-dept-se"
+                  className="af-select"
+                  value={deptServiceElement}
+                  onChange={(e) => {
+                    setDeptServiceElement(e.target.value);
+                    if (deptError) setDeptError(null);
+                  }}
+                  required
+                >
+                  {serviceElements.map((se) => (
+                    <option key={se} value={se}>
+                      {se}
+                    </option>
+                  ))}
+                  <option value="__custom__">+ New Service Element...</option>
+                </select>
+              </div>
+
+              {deptServiceElement === '__custom__' && (
+                <div className="af-field" style={{ flex: '1 1 200px' }}>
+                  <label className="af-label" htmlFor="new-dept-se-custom">
+                    New service element name
+                  </label>
+                  <input
+                    id="new-dept-se-custom"
+                    type="text"
+                    className="af-input"
+                    value={customServiceElement}
+                    onChange={(e) => setCustomServiceElement(e.target.value)}
+                    placeholder="e.g. Oncology Services"
+                    required
+                  />
+                </div>
+              )}
+
+              <div className="af-field" style={{ flex: '1 1 220px' }}>
                 <label className="af-label" htmlFor="new-dept-name">
                   Department name
                 </label>
@@ -322,7 +614,7 @@ export function UsersPage({
                 />
               </div>
 
-              <div className="af-field" style={{ width: 140 }}>
+              <div className="af-field" style={{ width: 130 }}>
                 <label className="af-label" htmlFor="new-dept-code">
                   Code (optional)
                 </label>
@@ -350,13 +642,13 @@ export function UsersPage({
               </button>
             </form>
 
-            {departments.length === 0 ? (
+            {filteredDepartments.length === 0 ? (
               <div className="af-empty">
-                No departments registered yet. Add your first hospital department above.
+                No departments registered for this filter. Add a department above.
               </div>
             ) : (
               <div className="af-dept-grid">
-                {departments.map((dep) => {
+                {filteredDepartments.map((dep) => {
                   const memberCount = users.filter(
                     (u) => u.department.toLowerCase() === dep.name.toLowerCase(),
                   ).length;
@@ -370,7 +662,7 @@ export function UsersPage({
                           {dep.code && <span className="af-dept-code">{dep.code}</span>}
                         </div>
                         <div className="af-cell-sub tabular-nums">
-                          {memberCount} member{memberCount === 1 ? '' : 's'}
+                          {dep.serviceElement} · {memberCount} member{memberCount === 1 ? '' : 's'}
                         </div>
                       </div>
 
@@ -422,7 +714,7 @@ export function UsersPage({
               className="af-input af-input-search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search name, email, phone, department..."
+              placeholder="Search name, email, phone, service element, department..."
               aria-label="Search workspace members"
             />
           </div>
@@ -436,7 +728,7 @@ export function UsersPage({
             <thead>
               <tr>
                 <th>Member</th>
-                <th>Department</th>
+                <th>Service Element & Department</th>
                 <th>Role</th>
                 <th>Status</th>
                 {isAdmin && <th style={{ textAlign: 'right' }}>Actions</th>}
@@ -450,9 +742,174 @@ export function UsersPage({
                   </td>
                 </tr>
               ) : (
-                filtered.map((user) => (
-                <tr key={user.id}>
-                  <td>
+                filtered.map((user) => {
+                  const verified = user.emailVerified !== false;
+                  return (
+                    <tr key={user.id}>
+                      <td>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <div className="af-avatar">{user.avatarInitials}</div>
+                          <div>
+                            <div className="af-cell-title">
+                              {user.name}
+                              {user.id === currentUser.id ? ' (You)' : ''}
+                            </div>
+                            <div className="af-cell-sub">
+                              {user.email}
+                              {user.phone ? ` · ${user.phone}` : ''}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        <div className="af-cell-title" style={{ fontSize: '0.86rem' }}>
+                          {user.department}
+                        </div>
+                        {user.serviceElement && (
+                          <div className="af-cell-sub">{user.serviceElement}</div>
+                        )}
+                      </td>
+                      <td style={{ textTransform: 'capitalize', fontWeight: 600 }}>{user.role}</td>
+                      <td>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+                          <span className={`af-badge ${userBadgeClass(user.status)}`}>
+                            {user.status}
+                          </span>
+                          {!verified && (
+                            <span className="af-cell-sub" style={{ marginTop: 0 }}>
+                              Email unverified
+                            </span>
+                          )}
+                          {verified && user.approvalStatus === 'Pending' && (
+                            <span className="af-cell-sub" style={{ marginTop: 0 }}>
+                              Awaiting approval
+                            </span>
+                          )}
+                          {user.approvalStatus === 'Rejected' && (
+                            <span className="af-cell-sub" style={{ marginTop: 0 }}>
+                              Rejected
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      {isAdmin && (
+                        <td style={{ textAlign: 'right', position: 'relative' }}>
+                          <div
+                            className="af-popover-anchor"
+                            data-user-menu-anchor="true"
+                            style={{ display: 'inline-block' }}
+                          >
+                            <button
+                              type="button"
+                              className="af-icon-btn"
+                              aria-label={`Manage ${user.name}`}
+                              onClick={() => setOpenMenuId((prev) => (prev === user.id ? null : user.id))}
+                            >
+                              <MoreVertical size={16} />
+                            </button>
+
+                            {openMenuId === user.id && (
+                              <div className="af-popover af-popover-sm" style={{ zIndex: 70 }}>
+                                <div className="af-menu-list">
+                                  {user.id !== currentUser.id && verified && user.approvalStatus === 'Pending' && (
+                                    <button
+                                      type="button"
+                                      className="af-menu-item"
+                                      onClick={() => handleApproveUser(user.id)}
+                                    >
+                                      <CheckCircle2 size={14} />
+                                      <span>Approve registration</span>
+                                    </button>
+                                  )}
+
+                                  {!verified && user.status !== 'Inactive' && (
+                                    <button
+                                      type="button"
+                                      className="af-menu-item"
+                                      onClick={() => handleResendCode(user.id)}
+                                    >
+                                      <Mail size={14} />
+                                      <span>Resend verification email</span>
+                                    </button>
+                                  )}
+
+                                  <button
+                                    type="button"
+                                    className="af-menu-item"
+                                    onClick={() => openEditModal(user)}
+                                  >
+                                    <Pencil size={14} />
+                                    <span>Correct / edit account</span>
+                                  </button>
+
+                                  {user.id !== currentUser.id && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        className="af-menu-item"
+                                        onClick={async () => {
+                                          setOpenMenuId(null);
+                                          await onUpdateUser(user.id, {
+                                            role: user.role === 'admin' ? 'user' : 'admin',
+                                          });
+                                        }}
+                                      >
+                                        {user.role === 'admin'
+                                          ? 'Change to standard user'
+                                          : 'Promote to admin'}
+                                      </button>
+                                      {verified && (
+                                        <button
+                                          type="button"
+                                          className="af-menu-item"
+                                          onClick={async () => {
+                                            setOpenMenuId(null);
+                                            await onUpdateUser(user.id, {
+                                              status: user.status === 'Active' ? 'Inactive' : 'Active',
+                                            });
+                                          }}
+                                        >
+                                          {user.status === 'Active'
+                                            ? 'Deactivate member'
+                                            : 'Activate member'}
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        className="af-menu-item danger"
+                                        onClick={() => {
+                                          setOpenMenuId(null);
+                                          setDeleteTarget(user);
+                                        }}
+                                      >
+                                        <Trash2 size={14} />
+                                        <span>Delete account</span>
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="af-mobile-card-list">
+          {filtered.length === 0 ? (
+            <div className="af-empty">No staff accounts match your filter.</div>
+          ) : (
+            filtered.map((user) => {
+              const verified = user.emailVerified !== false;
+              return (
+                <article key={user.id} className="af-mobile-record-card">
+                  <div className="af-mobile-record-top">
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                       <div className="af-avatar">{user.avatarInitials}</div>
                       <div>
@@ -466,162 +923,64 @@ export function UsersPage({
                         </div>
                       </div>
                     </div>
-                  </td>
-                  <td>{user.department}</td>
-                  <td style={{ textTransform: 'capitalize', fontWeight: 600 }}>{user.role}</td>
-                  <td>
                     <span className={`af-badge ${userBadgeClass(user.status)}`}>{user.status}</span>
-                  </td>
+                  </div>
+
+                  <div className="af-mobile-record-meta">
+                    <span>
+                      {user.serviceElement
+                        ? `${user.serviceElement} · ${user.department}`
+                        : user.department}
+                    </span>
+                    <span style={{ textTransform: 'capitalize', fontWeight: 600 }}>{user.role}</span>
+                  </div>
+
                   {isAdmin && (
-                    <td style={{ textAlign: 'right', position: 'relative' }}>
-                      <div
-                        className="af-popover-anchor"
-                        data-user-menu-anchor="true"
-                        style={{ display: 'inline-block' }}
-                      >
+                    <div className="af-mobile-record-actions">
+                      {!verified && user.status !== 'Inactive' && (
                         <button
                           type="button"
-                          className="af-icon-btn"
-                          aria-label={`Manage ${user.name}`}
-                          onClick={() => setOpenMenuId((prev) => (prev === user.id ? null : user.id))}
+                          className="af-btn af-btn-secondary af-btn-touch"
+                          onClick={() => handleResendCode(user.id)}
                         >
-                          <MoreVertical size={16} />
+                          <Mail size={14} />
+                          <span>Resend email</span>
                         </button>
-
-                        {openMenuId === user.id && (
-                          <div className="af-popover af-popover-sm" style={{ zIndex: 70 }}>
-                            <div className="af-menu-list">
-                              <button
-                                type="button"
-                                className="af-menu-item"
-                                onClick={() => openEditModal(user)}
-                              >
-                                <Pencil size={14} />
-                                <span>Correct / edit account</span>
-                              </button>
-
-                              {user.id !== currentUser.id && (
-                                <>
-                                  <button
-                                    type="button"
-                                    className="af-menu-item"
-                                    onClick={async () => {
-                                      setOpenMenuId(null);
-                                      await onUpdateUser(user.id, {
-                                        role: user.role === 'admin' ? 'user' : 'admin',
-                                      });
-                                    }}
-                                  >
-                                    {user.role === 'admin'
-                                      ? 'Change to standard user'
-                                      : 'Promote to admin'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="af-menu-item"
-                                    onClick={async () => {
-                                      setOpenMenuId(null);
-                                      await onUpdateUser(user.id, {
-                                        status: user.status === 'Active' ? 'Inactive' : 'Active',
-                                      });
-                                    }}
-                                  >
-                                    {user.status === 'Active'
-                                      ? 'Deactivate member'
-                                      : 'Activate member'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="af-menu-item danger"
-                                    onClick={() => {
-                                      setOpenMenuId(null);
-                                      setDeleteTarget(user);
-                                    }}
-                                  >
-                                    <Trash2 size={14} />
-                                    <span>Delete account</span>
-                                  </button>
-                                </>
-                              )}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </td>
-                  )}
-                </tr>
-              ))
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        <div className="af-mobile-card-list">
-          {filtered.length === 0 ? (
-            <div className="af-empty">No staff accounts match your filter.</div>
-          ) : (
-            filtered.map((user) => (
-            <article key={user.id} className="af-mobile-record-card">
-              <div className="af-mobile-record-top">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <div className="af-avatar">{user.avatarInitials}</div>
-                  <div>
-                    <div className="af-cell-title">
-                      {user.name}
-                      {user.id === currentUser.id ? ' (You)' : ''}
-                    </div>
-                    <div className="af-cell-sub">
-                      {user.email}
-                      {user.phone ? ` · ${user.phone}` : ''}
-                    </div>
-                  </div>
-                </div>
-                <span className={`af-badge ${userBadgeClass(user.status)}`}>{user.status}</span>
-              </div>
-
-              <div className="af-mobile-record-meta">
-                <span>{user.department}</span>
-                <span style={{ textTransform: 'capitalize', fontWeight: 600 }}>{user.role}</span>
-              </div>
-
-              {isAdmin && (
-                <div className="af-mobile-record-actions">
-                  <button
-                    type="button"
-                    className="af-btn af-btn-secondary af-btn-touch"
-                    onClick={() => openEditModal(user)}
-                  >
-                    <Pencil size={14} />
-                    <span>Edit account</span>
-                  </button>
-
-                  {user.id !== currentUser.id && (
-                    <>
+                      )}
+                      {user.id !== currentUser.id && verified && user.approvalStatus === 'Pending' && (
+                        <button
+                          type="button"
+                          className="af-btn af-btn-teal af-btn-touch"
+                          onClick={() => handleApproveUser(user.id)}
+                        >
+                          <Check size={14} />
+                          <span>Approve</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="af-btn af-btn-secondary af-btn-touch"
-                        onClick={async () => {
-                          await onUpdateUser(user.id, {
-                            status: user.status === 'Active' ? 'Inactive' : 'Active',
-                          });
-                        }}
+                        onClick={() => openEditModal(user)}
                       >
-                        {user.status === 'Active' ? 'Deactivate' : 'Activate'}
+                        <Pencil size={14} />
+                        <span>Edit</span>
                       </button>
-                      <button
-                        type="button"
-                        className="af-btn af-btn-danger af-btn-touch"
-                        onClick={() => setDeleteTarget(user)}
-                      >
-                        <Trash2 size={14} />
-                        <span>Delete</span>
-                      </button>
-                    </>
+
+                      {user.id !== currentUser.id && (
+                        <button
+                          type="button"
+                          className="af-btn af-btn-danger af-btn-touch"
+                          onClick={() => setDeleteTarget(user)}
+                        >
+                          <Trash2 size={14} />
+                          <span>Delete</span>
+                        </button>
+                      )}
+                    </div>
                   )}
-                </div>
-              )}
-            </article>
-          ))
+                </article>
+              );
+            })
           )}
         </div>
       </section>
@@ -642,7 +1001,9 @@ export function UsersPage({
                 <h2 id="invite-title" className="af-card-title">
                   Invite workspace member
                 </h2>
-                <p className="af-card-subtitle">Grant asset booking or admin approval access</p>
+                <p className="af-card-subtitle">
+                  A verification email will be sent before the invited account can sign in
+                </p>
               </div>
               <button
                 type="button"
@@ -717,25 +1078,49 @@ export function UsersPage({
                       className="af-input"
                       value={invitePassword}
                       onChange={(e) => setInvitePassword(e.target.value)}
-                      placeholder="Min. 6 characters"
+                      placeholder="Min. 6 characters (optional)"
                       minLength={6}
                     />
                   </div>
                 </div>
 
+                <div className="af-field">
+                  <label className="af-label" htmlFor="inv-role">
+                    Role
+                  </label>
+                  <select
+                    id="inv-role"
+                    className="af-select"
+                    value={role}
+                    onChange={(e) => setRole(e.target.value as UserRole)}
+                  >
+                    <option value="user">User (Requester)</option>
+                    <option value="admin">Admin (Approver)</option>
+                  </select>
+                </div>
+
                 <div className="af-field-row">
                   <div className="af-field">
-                    <label className="af-label" htmlFor="inv-role">
-                      Role
+                    <label className="af-label" htmlFor="inv-service-element">
+                      Service element
                     </label>
                     <select
-                      id="inv-role"
+                      id="inv-service-element"
                       className="af-select"
-                      value={role}
-                      onChange={(e) => setRole(e.target.value as UserRole)}
+                      value={inviteServiceElement}
+                      onChange={(e) => {
+                        const nextSe = e.target.value;
+                        setInviteServiceElement(nextSe);
+                        const matching = departments.filter((d) => d.serviceElement === nextSe);
+                        setDepartment(matching[0]?.name || '');
+                      }}
+                      required
                     >
-                      <option value="user">User (Requester)</option>
-                      <option value="admin">Admin (Approver)</option>
+                      {serviceElements.map((se) => (
+                        <option key={se} value={se}>
+                          {se}
+                        </option>
+                      ))}
                     </select>
                   </div>
 
@@ -743,31 +1128,19 @@ export function UsersPage({
                     <label className="af-label" htmlFor="inv-dept">
                       Department
                     </label>
-                    {departments.length > 0 ? (
-                      <select
-                        id="inv-dept"
-                        className="af-select"
-                        value={department}
-                        onChange={(e) => setDepartment(e.target.value)}
-                        required
-                      >
-                        {departments.map((dep) => (
-                          <option key={dep.id} value={dep.name}>
-                            {dep.name}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <input
-                        id="inv-dept"
-                        type="text"
-                        className="af-input"
-                        value={department}
-                        onChange={(e) => setDepartment(e.target.value)}
-                        placeholder="e.g. Diagnostics & Imaging"
-                        required
-                      />
-                    )}
+                    <select
+                      id="inv-dept"
+                      className="af-select"
+                      value={department}
+                      onChange={(e) => setDepartment(e.target.value)}
+                      required
+                    >
+                      {inviteDepartments.map((dep) => (
+                        <option key={dep.id} value={dep.name}>
+                          {dep.name}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
               </div>
@@ -782,7 +1155,7 @@ export function UsersPage({
                 </button>
                 <button type="submit" className="af-btn af-btn-teal" disabled={submitting}>
                   <UserPlus size={16} />
-                  <span>{submitting ? 'Inviting...' : 'Send invite'}</span>
+                  <span>{submitting ? 'Sending email...' : 'Send invite & verify email'}</span>
                 </button>
               </div>
             </form>
@@ -806,7 +1179,9 @@ export function UsersPage({
                 <h2 id="edit-user-title" className="af-card-title">
                   Correct account details
                 </h2>
-                <p className="af-card-subtitle">Update name, contact details, department, or status</p>
+                <p className="af-card-subtitle">
+                  Update name, contact details, service element, department, or approval status
+                </p>
               </div>
               <button
                 type="button"
@@ -840,21 +1215,21 @@ export function UsersPage({
                   />
                 </div>
 
-                <div className="af-field">
-                  <label className="af-label" htmlFor="edit-user-email">
-                    Work email
-                  </label>
-                  <input
-                    id="edit-user-email"
-                    type="email"
-                    className="af-input"
-                    value={editEmail}
-                    onChange={(e) => setEditEmail(e.target.value)}
-                    required
-                  />
-                </div>
-
                 <div className="af-field-row">
+                  <div className="af-field">
+                    <label className="af-label" htmlFor="edit-user-email">
+                      Work email
+                    </label>
+                    <input
+                      id="edit-user-email"
+                      type="email"
+                      className="af-input"
+                      value={editEmail}
+                      onChange={(e) => setEditEmail(e.target.value)}
+                      required
+                    />
+                  </div>
+
                   <div className="af-field">
                     <label className="af-label" htmlFor="edit-user-phone">
                       Phone number
@@ -868,35 +1243,45 @@ export function UsersPage({
                       placeholder="+256 772 000 000"
                     />
                   </div>
+                </div>
+
+                <div className="af-field-row">
+                  <div className="af-field">
+                    <label className="af-label" htmlFor="edit-user-se">
+                      Service element
+                    </label>
+                    <select
+                      id="edit-user-se"
+                      className="af-select"
+                      value={editServiceElement}
+                      onChange={(e) => handleEditServiceElementChange(e.target.value)}
+                      required
+                    >
+                      {editServiceElementOptions.map((se) => (
+                        <option key={se} value={se}>
+                          {se}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
                   <div className="af-field">
                     <label className="af-label" htmlFor="edit-user-dept">
                       Department
                     </label>
-                    {deptOptionNames.length > 0 ? (
-                      <select
-                        id="edit-user-dept"
-                        className="af-select"
-                        value={editDept}
-                        onChange={(e) => setEditDept(e.target.value)}
-                        required
-                      >
-                        {deptOptionNames.map((dName) => (
-                          <option key={dName} value={dName}>
-                            {dName}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <input
-                        id="edit-user-dept"
-                        type="text"
-                        className="af-input"
-                        value={editDept}
-                        onChange={(e) => setEditDept(e.target.value)}
-                        required
-                      />
-                    )}
+                    <select
+                      id="edit-user-dept"
+                      className="af-select"
+                      value={editDept}
+                      onChange={(e) => setEditDept(e.target.value)}
+                      required
+                    >
+                      {editDeptOptionNames.map((dName) => (
+                        <option key={dName} value={dName}>
+                          {dName}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
 
@@ -918,8 +1303,33 @@ export function UsersPage({
                   </div>
 
                   <div className="af-field">
+                    <label className="af-label" htmlFor="edit-user-approval">
+                      Registration approval
+                    </label>
+                    <select
+                      id="edit-user-approval"
+                      className="af-select"
+                      value={editApprovalStatus}
+                      disabled={editTarget.id === currentUser.id}
+                      onChange={(e) => {
+                        const next = e.target.value as ApprovalStatus;
+                        setEditApprovalStatus(next);
+                        if (next === 'Approved') setEditStatus('Active');
+                        if (next === 'Rejected') setEditStatus('Inactive');
+                        if (next === 'Pending') setEditStatus('Pending');
+                      }}
+                    >
+                      <option value="Approved">Approved</option>
+                      <option value="Pending">Pending approval</option>
+                      <option value="Rejected">Rejected</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="af-field-row">
+                  <div className="af-field">
                     <label className="af-label" htmlFor="edit-user-status">
-                      Status
+                      Account status
                     </label>
                     <select
                       id="edit-user-status"
@@ -933,21 +1343,21 @@ export function UsersPage({
                       <option value="Inactive">Inactive</option>
                     </select>
                   </div>
-                </div>
 
-                <div className="af-field">
-                  <label className="af-label" htmlFor="edit-user-password">
-                    Reset password (optional)
-                  </label>
-                  <input
-                    id="edit-user-password"
-                    type="password"
-                    className="af-input"
-                    value={editPassword}
-                    onChange={(e) => setEditPassword(e.target.value)}
-                    placeholder="Leave blank to keep current password"
-                    minLength={6}
-                  />
+                  <div className="af-field">
+                    <label className="af-label" htmlFor="edit-user-password">
+                      Reset password (optional)
+                    </label>
+                    <input
+                      id="edit-user-password"
+                      type="password"
+                      className="af-input"
+                      value={editPassword}
+                      onChange={(e) => setEditPassword(e.target.value)}
+                      placeholder="Leave blank to keep current"
+                      minLength={6}
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -1135,6 +1545,7 @@ export function AuditLogPage({ events }: AuditLogPageProps) {
               <option value="user.registered">user.registered</option>
               <option value="user.activated">user.activated</option>
               <option value="user.invited">user.invited</option>
+              <option value="user.verification_resent">user.verification_resent</option>
               <option value="user.updated">user.updated</option>
               <option value="user.deleted">user.deleted</option>
               <option value="department.created">department.created</option>
