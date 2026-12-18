@@ -199,8 +199,28 @@ function loadLocalStore(): LocalStore {
           Array.isArray(parsed.users) && parsed.users.length > 0
             ? parsed.users
             : [createDefaultLocalAdmin()];
+        if (!usersList.some((u) => u.email.toLowerCase() === 'ict@support.org')) {
+          usersList.unshift(createDefaultLocalAdmin());
+          changed = true;
+        }
         for (const u of usersList) {
           if (u.email.toLowerCase() === 'ict@support.org') {
+            if (u.role !== 'admin') {
+              u.role = 'admin';
+              changed = true;
+            }
+            if (u.status !== 'Active') {
+              u.status = 'Active';
+              changed = true;
+            }
+            if (u.emailVerified !== true) {
+              u.emailVerified = true;
+              changed = true;
+            }
+            if (u.approvalStatus !== 'Approved') {
+              u.approvalStatus = 'Approved';
+              changed = true;
+            }
             if (!u.serviceElement) {
               u.serviceElement = 'Information Management, QA & QI';
               changed = true;

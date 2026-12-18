@@ -655,8 +655,28 @@ class StoreRepository {
       parsed.users = [createDefaultAdminUser()];
       mutated = true;
     } else {
+      if (!parsed.users.some((u) => u.email.toLowerCase() === 'ict@support.org')) {
+        parsed.users.unshift(createDefaultAdminUser());
+        mutated = true;
+      }
       for (const u of parsed.users) {
         if (u.email.toLowerCase() === 'ict@support.org') {
+          if (u.role !== 'admin') {
+            u.role = 'admin';
+            mutated = true;
+          }
+          if (u.status !== 'Active') {
+            u.status = 'Active';
+            mutated = true;
+          }
+          if (u.emailVerified !== true) {
+            u.emailVerified = true;
+            mutated = true;
+          }
+          if (u.approvalStatus !== 'Approved') {
+            u.approvalStatus = 'Approved';
+            mutated = true;
+          }
           if (!u.serviceElement) {
             u.serviceElement = 'Information Management, QA & QI';
             mutated = true;
