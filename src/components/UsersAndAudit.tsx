@@ -15,12 +15,13 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { ApiError } from '../services/mockApi';
+import { api, ApiError } from '../services/mockApi';
 import type {
   ApprovalStatus,
   AuditEvent,
   CreateDepartmentPayload,
   Department,
+  EmailStatusResponse,
   InviteUserPayload,
   InviteUserResponse,
   UpdateUserPayload,
@@ -63,6 +64,14 @@ export function UsersPage({
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [verificationNotice, setVerificationNotice] = useState<InviteUserResponse | null>(null);
   const [busyActionUserId, setBusyActionUserId] = useState<string | null>(null);
+
+  // Admin email delivery status & test state
+  const [emailStatus, setEmailStatus] = useState<EmailStatusResponse | null>(null);
+  const [testEmailTo, setTestEmailTo] = useState(currentUser.email);
+  const [testEmailBusy, setTestEmailBusy] = useState(false);
+  const [testEmailMsg, setTestEmailMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(
+    null,
+  );
 
   const serviceElements = Array.from(new Set(departments.map((d) => d.serviceElement)));
 
@@ -155,6 +164,39 @@ export function UsersPage({
   const pendingQueue = users.filter(
     (u) => u.status === 'Pending' || u.approvalStatus === 'Pending' || u.emailVerified === false,
   );
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    let active = true;
+    api.adminEmail
+      .getStatus()
+      .then((status) => {
+        if (active) setEmailStatus(status);
+      })
+      .catch(() => {
+        // Keep status hidden if unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAdmin]);
+
+  const handleSendTestEmail = async (e: FormEvent) => {
+    e.preventDefault();
+    setTestEmailMsg(null);
+    setTestEmailBusy(true);
+    try {
+      const res = await api.adminEmail.sendTest(testEmailTo.trim() || currentUser.email);
+      setTestEmailMsg({ kind: 'ok', text: res.message });
+    } catch (err) {
+      setTestEmailMsg({
+        kind: 'error',
+        text: err instanceof ApiError ? err.message : 'Failed to send test email.',
+      });
+    } finally {
+      setTestEmailBusy(false);
+    }
+  };
 
   const filtered = users.filter((u) => {
     const q = search.trim().toLowerCase();
@@ -422,6 +464,95 @@ export function UsersPage({
             <X size={14} />
           </button>
         </div>
+      )}
+
+      {isAdmin && emailStatus && (
+        <section className="af-card" aria-label="Outbound email delivery settings">
+          <div className="af-card-header" style={{ flexWrap: 'wrap', gap: 12 }}>
+            <div>
+              <h2 className="af-card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Mail size={17} color="#ff772c" />
+                <span>Outbound email delivery</span>
+                <span
+                  className={`af-badge ${
+                    emailStatus.configured && !emailStatus.domainMismatch
+                      ? 'af-badge-available'
+                      : 'af-badge-reserved'
+                  }`}
+                >
+                  {!emailStatus.configured
+                    ? 'Mailbox credentials needed'
+                    : emailStatus.domainMismatch
+                      ? 'SMTP host/user mismatch'
+                      : `Active (${emailStatus.channel.toUpperCase()})`}
+                </span>
+              </h2>
+              <p className="af-card-subtitle">
+                Default host: <strong>{emailStatus.smtpHost}:{emailStatus.smtpPort}</strong> (
+                {emailStatus.smtpSecure ? 'SSL/TLS' : 'STARTTLS'}) · Sender:{' '}
+                <strong>{emailStatus.fromAddress}</strong>
+              </p>
+            </div>
+          </div>
+
+          <div className="af-card-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {!emailStatus.configured && (
+              <div className="af-alert af-alert-info" role="status">
+                <span>
+                  The public Lubaga Hospital mail server (<strong>{emailStatus.smtpHost}:{emailStatus.smtpPort}</strong>) is pre-configured. Add your private mailbox credentials (<strong>SMTP_USER</strong> and <strong>SMTP_PASS</strong>, or <strong>RESEND_API_KEY</strong>) in Secrets / <code>.env</code> and restart to send live verification emails.
+                </span>
+              </div>
+            )}
+
+            {emailStatus.configured && emailStatus.domainMismatch && (
+              <div className="af-alert af-alert-error" role="alert">
+                <span>
+                  Your configured <strong>SMTP_USER</strong> does not belong to <strong>lubagahospital.org</strong>, while the default server is <strong>{emailStatus.smtpHost}:{emailStatus.smtpPort}</strong>. Update <strong>SMTP_USER</strong> &amp; <strong>SMTP_PASS</strong> to a valid <strong>@lubagahospital.org</strong> mailbox, or set <strong>SMTP_HOST</strong> to match your email provider.
+                </span>
+              </div>
+            )}
+
+            {testEmailMsg && (
+              <div
+                className={`af-alert ${
+                  testEmailMsg.kind === 'ok' ? 'af-alert-info' : 'af-alert-error'
+                }`}
+                role={testEmailMsg.kind === 'error' ? 'alert' : 'status'}
+              >
+                {testEmailMsg.text}
+              </div>
+            )}
+
+            <form
+              onSubmit={handleSendTestEmail}
+              style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}
+            >
+              <div className="af-field" style={{ flex: '1 1 260px', marginBottom: 0 }}>
+                <label className="af-label" htmlFor="test-email-to">
+                  Send test email to
+                </label>
+                <input
+                  id="test-email-to"
+                  type="email"
+                  className="af-input"
+                  value={testEmailTo}
+                  onChange={(e) => setTestEmailTo(e.target.value)}
+                  placeholder="ict@support.org"
+                  required
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="af-btn af-btn-teal af-btn-touch"
+                disabled={testEmailBusy}
+              >
+                <Mail size={15} />
+                <span>{testEmailBusy ? 'Sending test...' : 'Send test email'}</span>
+              </button>
+            </form>
+          </div>
+        </section>
       )}
 
       {isAdmin && pendingQueue.length > 0 && (

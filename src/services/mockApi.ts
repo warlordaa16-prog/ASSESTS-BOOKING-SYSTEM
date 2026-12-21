@@ -13,6 +13,8 @@ import type {
   CreateBookingPayload,
   CreateDepartmentPayload,
   Department,
+  EmailStatusResponse,
+  EmailTestResponse,
   InviteUserPayload,
   InviteUserResponse,
   PortalType,
@@ -2021,6 +2023,46 @@ export const api = {
         },
       );
       return data.report;
+    },
+  },
+
+  adminEmail: {
+    async getStatus(): Promise<EmailStatusResponse> {
+      return requestWithFallback<EmailStatusResponse>(
+        '/api/admin/email-status',
+        { method: 'GET' },
+        () => {
+          requireLocalAdmin();
+          return {
+            configured: false,
+            channel: 'unconfigured',
+            smtpHost: 'mail.lubagahospital.org',
+            smtpPort: 465,
+            smtpSecure: true,
+            fromAddress: 'Uganda Martyrs Lubaga Hospital <customercare@lubagahospital.org>',
+            userConfigured: false,
+            passConfigured: false,
+            resendConfigured: false,
+          };
+        },
+      );
+    },
+
+    async sendTest(to: string): Promise<EmailTestResponse> {
+      return requestWithFallback<EmailTestResponse>(
+        '/api/admin/email-test',
+        {
+          method: 'POST',
+          body: JSON.stringify({ to }),
+        },
+        () => {
+          requireLocalAdmin();
+          throw new ApiError(
+            'Email delivery test requires the backend server with SMTP_USER and SMTP_PASS (or RESEND_API_KEY).',
+            400,
+          );
+        },
+      );
     },
   },
 };

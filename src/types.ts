@@ -170,6 +170,27 @@ export interface BootstrapStatus {
   emailConfigured?: boolean;
 }
 
+export interface EmailStatusResponse {
+  configured: boolean;
+  channel: EmailDeliveryChannel;
+  smtpHost: string;
+  smtpHostExplicit?: boolean;
+  smtpPort: number;
+  smtpSecure: boolean;
+  fromAddress: string;
+  userConfigured: boolean;
+  passConfigured: boolean;
+  domainMismatch?: boolean;
+  resendConfigured: boolean;
+}
+
+export interface EmailTestResponse {
+  ok: boolean;
+  channel: EmailDeliveryChannel;
+  messageId?: string;
+  message: string;
+}
+
 export interface SetupAdminPayload {
   name: string;
   serviceElement?: string;

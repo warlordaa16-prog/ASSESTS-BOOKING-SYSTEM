@@ -371,14 +371,140 @@ function escapeHtmlText(value: string): string {
 
 export type EmailDeliveryChannel = 'smtp' | 'resend' | 'unconfigured';
 
-function isEmailTransportConfigured(): boolean {
-  const hasSmtp = Boolean(
-    process.env.SMTP_HOST?.trim() &&
-      process.env.SMTP_USER?.trim() &&
-      process.env.SMTP_PASS?.trim(),
+const DEFAULT_SMTP_HOST = 'mail.lubagahospital.org';
+const DEFAULT_SMTP_PORT = 465;
+const DEFAULT_FROM_ADDRESS = 'customercare@lubagahospital.org';
+const HOSPITAL_EMAIL_FOOTER =
+  'Uganda Martyrs Lubaga Hospital · Mutesa Road, Lubaga Hill, P.O. Box 14130, Kampala · customercare@lubagahospital.org · +256 200 244 800';
+
+interface ResolvedEmailConfig {
+  channel: EmailDeliveryChannel;
+  smtpHost: string;
+  smtpHostExplicit: boolean;
+  smtpPort: number;
+  smtpSecure: boolean;
+  smtpUser: string;
+  smtpPass: string;
+  smtpFrom: string;
+  domainMismatch: boolean;
+  resendApiKey: string;
+  resendFrom: string;
+}
+
+function resolveEmailConfig(): ResolvedEmailConfig {
+  const explicitHost = process.env.SMTP_HOST?.trim() || '';
+  const smtpHost = explicitHost || DEFAULT_SMTP_HOST;
+  const rawPort = Number(process.env.SMTP_PORT || DEFAULT_SMTP_PORT);
+  const smtpPort = Number.isFinite(rawPort) && rawPort > 0 ? rawPort : DEFAULT_SMTP_PORT;
+  const smtpSecureEnv = process.env.SMTP_SECURE?.trim().toLowerCase();
+  const smtpSecure =
+    smtpSecureEnv === 'true' ? true : smtpSecureEnv === 'false' ? false : smtpPort === 465;
+  const smtpUser = process.env.SMTP_USER?.trim() || '';
+  const smtpPass = process.env.SMTP_PASS?.trim() || '';
+  const configuredFrom = process.env.SMTP_FROM?.trim() || '';
+  const smtpFrom =
+    configuredFrom ||
+    (smtpUser
+      ? `Uganda Martyrs Lubaga Hospital <${smtpUser}>`
+      : `Uganda Martyrs Lubaga Hospital <${DEFAULT_FROM_ADDRESS}>`);
+  const resendApiKey = process.env.RESEND_API_KEY?.trim() || '';
+  const resendFrom =
+    configuredFrom || 'Uganda Martyrs Lubaga Hospital <onboarding@resend.dev>';
+
+  const userDomain = smtpUser.includes('@') ? smtpUser.split('@').pop()!.toLowerCase() : '';
+  const domainMismatch = Boolean(
+    !explicitHost &&
+      userDomain &&
+      userDomain !== 'lubagahospital.org' &&
+      smtpHost.toLowerCase() === DEFAULT_SMTP_HOST,
   );
-  const hasResend = Boolean(process.env.RESEND_API_KEY?.trim());
-  return hasSmtp || hasResend;
+
+  let channel: EmailDeliveryChannel = 'unconfigured';
+  if (smtpHost && smtpUser && smtpPass) {
+    channel = 'smtp';
+  } else if (resendApiKey) {
+    channel = 'resend';
+  }
+
+  return {
+    channel,
+    smtpHost,
+    smtpHostExplicit: Boolean(explicitHost),
+    smtpPort,
+    smtpSecure,
+    smtpUser,
+    smtpPass,
+    smtpFrom,
+    domainMismatch,
+    resendApiKey,
+    resendFrom,
+  };
+}
+
+function isEmailTransportConfigured(): boolean {
+  return resolveEmailConfig().channel !== 'unconfigured';
+}
+
+async function dispatchEmailMessage(params: {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+}): Promise<{ sentVia: EmailDeliveryChannel; messageId?: string }> {
+  const cfg = resolveEmailConfig();
+
+  if (cfg.channel === 'smtp') {
+    const transporter = nodemailer.createTransport({
+      host: cfg.smtpHost,
+      port: cfg.smtpPort,
+      secure: cfg.smtpSecure,
+      auth: {
+        user: cfg.smtpUser,
+        pass: cfg.smtpPass,
+      },
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 15000,
+    });
+
+    const info = await transporter.sendMail({
+      from: cfg.smtpFrom,
+      to: params.to,
+      subject: params.subject,
+      text: params.text,
+      html: params.html,
+    });
+    return { sentVia: 'smtp', messageId: typeof info?.messageId === 'string' ? info.messageId : undefined };
+  }
+
+  if (cfg.channel === 'resend') {
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cfg.resendApiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: cfg.resendFrom,
+        to: [params.to],
+        subject: params.subject,
+        text: params.text,
+        html: params.html,
+      }),
+    });
+
+    if (!response.ok) {
+      const errBody = await response.text().catch(() => '');
+      throw new Error(`Resend API returned ${response.status}: ${errBody}`);
+    }
+    const payload = (await response.json().catch(() => ({}))) as { id?: string };
+    return { sentVia: 'resend', messageId: payload?.id };
+  }
+
+  console.warn(
+    `[Email] Outbound email credentials missing for ${cfg.smtpHost}:${cfg.smtpPort} (set SMTP_USER and SMTP_PASS, or RESEND_API_KEY). Could not send email to ${params.to}.`,
+  );
+  return { sentVia: 'unconfigured' };
 }
 
 async function sendVerificationEmail(params: {
@@ -387,19 +513,6 @@ async function sendVerificationEmail(params: {
   otp: string;
   kind: 'invite' | 'register';
 }): Promise<{ sentVia: EmailDeliveryChannel }> {
-  const smtpHost = process.env.SMTP_HOST?.trim();
-  const smtpPort = Number(process.env.SMTP_PORT || 587);
-  const smtpSecureEnv = process.env.SMTP_SECURE?.trim().toLowerCase();
-  const smtpSecure =
-    smtpSecureEnv === 'true' ? true : smtpSecureEnv === 'false' ? false : smtpPort === 465;
-  const smtpUser = process.env.SMTP_USER?.trim();
-  const smtpPass = process.env.SMTP_PASS?.trim();
-  const smtpFrom =
-    process.env.SMTP_FROM?.trim() ||
-    smtpUser ||
-    'Uganda Martyrs Lubaga Hospital <no-reply@lubagahospital.org>';
-  const resendApiKey = process.env.RESEND_API_KEY?.trim();
-
   const subject =
     params.kind === 'invite'
       ? 'Uganda Martyrs Lubaga Hospital — Verify your invited account'
@@ -415,9 +528,9 @@ async function sendVerificationEmail(params: {
       ? 'Open the User Portal and click "Enter verification code" to verify your email and activate your account.'
       : 'Enter this 6-digit code in the verification portal to verify your email address. An administrator will then approve your registration before sign-in.';
 
-  const text = `${intro}\n\nYour 6-digit verification code is: ${params.otp}\n\nThis code expires in 30 minutes.\n${nextStep}\n`;
+  const text = `${intro}\n\nYour 6-digit verification code is: ${params.otp}\n\nThis code expires in 30 minutes.\n${nextStep}\n\n--\n${HOSPITAL_EMAIL_FOOTER}\n`;
   const html = `
-      <div style="font-family: Arial, sans-serif; color: #0f172a; line-height: 1.5; max-width: 520px;">
+      <div style="font-family: Arial, sans-serif; color: #0f172a; line-height: 1.5; max-width: 540px;">
         <h2 style="margin-bottom: 8px;">Uganda Martyrs Lubaga Hospital</h2>
         <p>${escapeHtmlText(intro)}</p>
         <p style="font-size: 14px; color: #475569;">Your 6-digit verification code:</p>
@@ -425,59 +538,18 @@ async function sendVerificationEmail(params: {
           ${escapeHtmlText(params.otp)}
         </div>
         <p>${escapeHtmlText(nextStep)}</p>
+        <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 20px 0 12px;" />
+        <p style="font-size: 12px; color: #64748b; margin: 0;">${escapeHtmlText(HOSPITAL_EMAIL_FOOTER)}</p>
       </div>
     `;
 
-  if (smtpHost && smtpUser && smtpPass) {
-    const transporter = nodemailer.createTransport({
-      host: smtpHost,
-      port: smtpPort,
-      secure: smtpSecure,
-      auth: {
-        user: smtpUser,
-        pass: smtpPass,
-      },
-    });
-
-    await transporter.sendMail({
-      from: smtpFrom,
-      to: params.to,
-      subject,
-      text,
-      html,
-    });
-    return { sentVia: 'smtp' };
-  }
-
-  if (resendApiKey) {
-    const resendFrom =
-      process.env.SMTP_FROM?.trim() || 'Uganda Martyrs Lubaga Hospital <onboarding@resend.dev>';
-    const response = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${resendApiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: resendFrom,
-        to: [params.to],
-        subject,
-        text,
-        html,
-      }),
-    });
-
-    if (!response.ok) {
-      const errBody = await response.text().catch(() => '');
-      throw new Error(`Resend API returned ${response.status}: ${errBody}`);
-    }
-    return { sentVia: 'resend' };
-  }
-
-  console.warn(
-    `[Email] Outbound email transport is not configured (set SMTP_HOST/SMTP_USER/SMTP_PASS or RESEND_API_KEY). Could not email verification code for ${params.to}.`,
-  );
-  return { sentVia: 'unconfigured' };
+  const result = await dispatchEmailMessage({
+    to: params.to,
+    subject,
+    text,
+    html,
+  });
+  return { sentVia: result.sentVia };
 }
 
 function isValidTimeStr(value: string): boolean {
@@ -2528,6 +2600,77 @@ export function createApp(options?: { dataDir?: string }): express.Express {
           .sort((a, b) => b.count - a.count),
       },
     });
+  });
+
+  // -------------------------------------------------------------------------
+  // Admin Email Status & Test Delivery
+  // -------------------------------------------------------------------------
+  app.get('/api/admin/email-status', requireAuth, requireAdmin, (_req: AuthenticatedRequest, res: Response) => {
+    const cfg = resolveEmailConfig();
+    res.json({
+      configured: cfg.channel !== 'unconfigured',
+      channel: cfg.channel,
+      smtpHost: cfg.smtpHost,
+      smtpHostExplicit: cfg.smtpHostExplicit,
+      smtpPort: cfg.smtpPort,
+      smtpSecure: cfg.smtpSecure,
+      fromAddress: cfg.channel === 'resend' ? cfg.resendFrom : cfg.smtpFrom,
+      userConfigured: Boolean(cfg.smtpUser),
+      passConfigured: Boolean(cfg.smtpPass),
+      domainMismatch: cfg.domainMismatch,
+      resendConfigured: Boolean(cfg.resendApiKey),
+    });
+  });
+
+  app.post('/api/admin/email-test', requireAuth, requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+    const { to } = req.body as Partial<{ to: string }>;
+    const recipient = typeof to === 'string' && to.trim() ? to.trim().toLowerCase() : req.user!.email;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
+      res.status(400).json({ error: 'Enter a valid recipient email address.' });
+      return;
+    }
+
+    const cfg = resolveEmailConfig();
+    if (cfg.channel === 'unconfigured') {
+      res.status(400).json({
+        error: `Mailbox credentials are missing for ${cfg.smtpHost}:${cfg.smtpPort}. Add SMTP_USER and SMTP_PASS (or RESEND_API_KEY) in Secrets / .env, then restart the server.`,
+      });
+      return;
+    }
+
+    try {
+      const sent = await dispatchEmailMessage({
+        to: recipient,
+        subject: 'Uganda Martyrs Lubaga Hospital — Email delivery test',
+        text: `This is a test email from the Uganda Martyrs Lubaga Hospital Operations Portal confirming that outbound email delivery (${cfg.channel.toUpperCase()}) is working.\n\n--\n${HOSPITAL_EMAIL_FOOTER}\n`,
+        html: `
+          <div style="font-family: Arial, sans-serif; color: #0f172a; line-height: 1.5; max-width: 540px;">
+            <h2 style="margin-bottom: 8px;">Email Delivery Verified</h2>
+            <p>This test message confirms that outbound email delivery via <strong>${escapeHtmlText(cfg.channel.toUpperCase())}</strong> (${escapeHtmlText(cfg.smtpHost)}:${cfg.smtpPort}) is working correctly for the Uganda Martyrs Lubaga Hospital Operations Portal.</p>
+            <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 20px 0 12px;" />
+            <p style="font-size: 12px; color: #64748b; margin: 0;">${escapeHtmlText(HOSPITAL_EMAIL_FOOTER)}</p>
+          </div>
+        `,
+      });
+      res.json({
+        ok: true,
+        channel: sent.sentVia,
+        messageId: sent.messageId,
+        message: `Test email sent successfully to ${recipient} via ${sent.sentVia.toUpperCase()}.`,
+      });
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : 'SMTP connection failed';
+      console.error('Admin test email failed:', err);
+      const hint =
+        cfg.channel === 'smtp' && /535|auth|login/i.test(detail)
+          ? cfg.domainMismatch
+            ? ' Your configured SMTP_USER belongs to a different domain than mail.lubagahospital.org — update SMTP_USER & SMTP_PASS to a @lubagahospital.org mailbox, or set SMTP_HOST to match your email provider.'
+            : ' Check that SMTP_USER and SMTP_PASS match a valid mailbox password on this server.'
+          : '';
+      res.status(502).json({
+        error: `Failed to send test email via ${cfg.channel.toUpperCase()} (${cfg.smtpHost}:${cfg.smtpPort}): ${detail}.${hint}`,
+      });
+    }
   });
 
   // -------------------------------------------------------------------------
