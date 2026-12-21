@@ -797,14 +797,32 @@ export function createApp(options?: { dataDir?: string }): express.Express {
   const repo = new StoreRepository(options?.dataDir);
   const app = express();
 
+  const rawAppUrl = process.env.APP_URL?.trim();
+  const appUrlVariants: string[] = [];
+  if (rawAppUrl) {
+    try {
+      const parsed = new URL(rawAppUrl);
+      appUrlVariants.push(parsed.origin);
+      if (parsed.hostname.startsWith('ais-dev-')) {
+        appUrlVariants.push(`${parsed.protocol}//${parsed.hostname.replace(/^ais-dev-/, 'ais-pre-')}`);
+      } else if (parsed.hostname.startsWith('ais-pre-')) {
+        appUrlVariants.push(`${parsed.protocol}//${parsed.hostname.replace(/^ais-pre-/, 'ais-dev-')}`);
+      }
+    } catch {
+      appUrlVariants.push(rawAppUrl.replace(/\/+$/, ''));
+    }
+  }
+
   const allowedOrigins = new Set<string>(
     [
       'http://localhost:3000',
       'http://127.0.0.1:3000',
       'http://localhost:5173',
       'http://127.0.0.1:5173',
-      ...(process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',').map((s) => s.trim()) : []),
-      ...(process.env.APP_URL ? [process.env.APP_URL.trim()] : []),
+      ...(process.env.CORS_ORIGIN
+        ? process.env.CORS_ORIGIN.split(',').map((s) => s.trim().replace(/\/+$/, ''))
+        : []),
+      ...appUrlVariants,
     ].filter(Boolean),
   );
 
@@ -821,10 +839,16 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       requestHostOrigins.add(`http://${rawHost}`);
       requestHostOrigins.add(`${rawProto}://${rawHost}`);
     }
+    const isSameOriginFetch = req.headers['sec-fetch-site'] === 'same-origin';
 
     cors({
       origin: (origin, callback) => {
-        if (!origin || allowedOrigins.has(origin) || requestHostOrigins.has(origin)) {
+        if (
+          !origin ||
+          isSameOriginFetch ||
+          allowedOrigins.has(origin) ||
+          requestHostOrigins.has(origin)
+        ) {
           callback(null, true);
           return;
         }
@@ -834,6 +858,18 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       allowedHeaders: ['Content-Type', 'Authorization'],
     })(req, res, next);
   });
+
+  const formatEmailSendError = (err: unknown): string => {
+    const cfg = resolveEmailConfig();
+    const detail = err instanceof Error ? err.message : 'SMTP connection failed';
+    if (cfg.channel === 'smtp' && /535|auth|login/i.test(detail)) {
+      if (cfg.domainMismatch) {
+        return `Email server login failed (${cfg.smtpHost}:${cfg.smtpPort}). The saved SMTP_USER does not match lubagahospital.org — update SMTP_USER & SMTP_PASS in Secrets to a valid @lubagahospital.org mailbox, or set SMTP_HOST to match your email provider.`;
+      }
+      return `Email server login failed (${cfg.smtpHost}:${cfg.smtpPort}). Verify SMTP_USER and SMTP_PASS match a valid mailbox password on this server.`;
+    }
+    return `Unable to send email via ${cfg.channel.toUpperCase()} (${cfg.smtpHost}:${cfg.smtpPort}): ${detail}`;
+  };
 
   app.use(express.json({ limit: '1mb' }));
 
@@ -1192,8 +1228,7 @@ export function createApp(options?: { dataDir?: string }): express.Express {
     } catch (err) {
       console.error('Failed to send registration verification email:', err);
       res.status(502).json({
-        error:
-          'Unable to send the verification code email right now. Verify SMTP/Resend configuration or try again later.',
+        error: formatEmailSendError(err),
       });
       return;
     }
@@ -1264,8 +1299,7 @@ export function createApp(options?: { dataDir?: string }): express.Express {
     } catch (err) {
       console.error('Failed to resend registration verification email:', err);
       res.status(502).json({
-        error:
-          'Unable to resend verification email right now. Verify SMTP/Resend configuration or try again later.',
+        error: formatEmailSendError(err),
       });
       return;
     }
@@ -1602,7 +1636,7 @@ export function createApp(options?: { dataDir?: string }): express.Express {
     } catch (err) {
       console.error('Failed to send invitation verification email:', err);
       res.status(502).json({
-        error: 'Unable to send the invitation verification email. Verify SMTP/Resend settings and retry.',
+        error: formatEmailSendError(err),
       });
       return;
     }
@@ -1670,7 +1704,7 @@ export function createApp(options?: { dataDir?: string }): express.Express {
       } catch (err) {
         console.error('Failed to resend verification email:', err);
         res.status(502).json({
-          error: 'Unable to send verification email. Verify SMTP/Resend settings and retry.',
+          error: formatEmailSendError(err),
         });
         return;
       }
@@ -2674,10 +2708,16 @@ export function createApp(options?: { dataDir?: string }): express.Express {
   });
 
   // -------------------------------------------------------------------------
-  // 404 Handler scoped to /api so frontend/Vite routes pass through
+  // 404 & JSON Error Handlers scoped to /api so frontend/Vite routes pass through
   // -------------------------------------------------------------------------
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'API route not found.' });
+  });
+
+  app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const message = err instanceof Error ? err.message : 'Unexpected API error.';
+    const status = /CORS/i.test(message) ? 403 : 500;
+    res.status(status).json({ error: message });
   });
 
   return app;

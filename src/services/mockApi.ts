@@ -457,6 +457,9 @@ async function requestWithFallback<T>(
 
     const contentType = res.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
+      if (!res.ok) {
+        throw new ApiError(`Server error (${res.status}). Please check backend configuration.`, res.status);
+      }
       throw new Error('Unexpected non-JSON API response');
     }
 
